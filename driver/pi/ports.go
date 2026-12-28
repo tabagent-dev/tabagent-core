@@ -456,12 +456,12 @@ func (d *Driver) UpdateSettings(ctx context.Context, scope port.SettingsScope, v
 	if model := firstStringValue(values, "model"); model != "" {
 		provider, modelID := splitModel(model)
 		if err := client.SetModel(ctx, provider, modelID); err != nil {
-			return port.Settings{}, driverutil.OperationError(driverName, "UpdateSettings", core.KindNativeFailure, err)
+			return port.Settings{}, driverutil.SettingsUpdateError(driverName, "UpdateSettings", err)
 		}
 	}
 	if level := firstStringValue(values, "thinkingLevel", "thinking_level", "effort"); level != "" {
 		if err := client.SetThinkingLevel(ctx, level); err != nil {
-			return port.Settings{}, driverutil.OperationError(driverName, "UpdateSettings", core.KindNativeFailure, err)
+			return port.Settings{}, driverutil.SettingsUpdateError(driverName, "UpdateSettings", err)
 		}
 	}
 	d.mu.Lock()

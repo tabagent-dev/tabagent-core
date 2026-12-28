@@ -607,12 +607,26 @@ func (s *codexStub) handleConfigRead(msg stubMessage) {
 
 func (s *codexStub) handleSettingsUpdate(msg stubMessage) {
 	params := decodeObj(msg.Params)
+	if fault := os.Getenv("GO_WANT_CODEX_STUB_UPDATE_FAULT"); fault != "" {
+		switch fault {
+		case "malformed":
+			s.writeRaw("{not valid codex json")
+			return
+		case "crash":
+			_, _ = os.Stderr.WriteString("simulated codex update crash")
+			os.Exit(3)
+		}
+	}
 	scope := stringField(params, "scope")
 	if scope == "" {
 		scope = "global"
 	}
 	values := s.scopeValues(scope)
 	if incoming, ok := params["values"].(map[string]any); ok {
+		if rejected := os.Getenv("GO_WANT_CODEX_STUB_REJECT_EFFORT"); rejected != "" && stringField(incoming, "effort") == rejected {
+			s.respondError(msg.ID, -32602, "unsupported effort rejected by native: "+rejected)
+			return
+		}
 		for key, value := range incoming {
 			values[key] = value
 		}
