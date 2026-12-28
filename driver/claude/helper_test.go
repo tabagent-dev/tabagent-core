@@ -457,6 +457,20 @@ func (s *claudeStub) handleReadSettings(id json.RawMessage, params map[string]an
 
 func (s *claudeStub) handleUpdateSettings(id json.RawMessage, params map[string]any) {
 	values := mapMap(params, "values")
+	if fault := os.Getenv("GO_WANT_CLAUDE_STUB_UPDATE_FAULT"); fault != "" {
+		switch fault {
+		case "malformed":
+			s.writeRaw("{not valid claude bridge json")
+			return
+		case "crash":
+			_, _ = os.Stderr.WriteString("simulated claude update crash")
+			os.Exit(3)
+		}
+	}
+	if rejected := os.Getenv("GO_WANT_CLAUDE_STUB_REJECT_EFFORT"); rejected != "" && mapString(values, "effort") == rejected {
+		s.respondError(id, -32602, "unsupported effort rejected by native: "+rejected)
+		return
+	}
 	if model := mapString(values, "model"); model != "" {
 		s.globalModel = model
 	}

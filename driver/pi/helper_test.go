@@ -237,6 +237,9 @@ func (s *piStub) handleCommands(record map[string]any) {
 }
 
 func (s *piStub) handleSetModel(record map[string]any) {
+	if s.handleUpdateFault(record) {
+		return
+	}
 	if s.active == nil {
 		s.respondError(record["id"], "set_model", "no active session")
 		return
@@ -258,12 +261,33 @@ func (s *piStub) handleSetModel(record map[string]any) {
 	s.respond(record["id"], "set_model", s.active.Model)
 }
 
+func (s *piStub) handleUpdateFault(record map[string]any) bool {
+	fault := os.Getenv("GO_WANT_PI_STUB_UPDATE_FAULT")
+	switch fault {
+	case "malformed":
+		s.writeRaw("{not valid pi json")
+		return true
+	case "crash":
+		_, _ = os.Stderr.WriteString("simulated pi update crash")
+		os.Exit(3)
+		return true
+	}
+	return false
+}
+
 func (s *piStub) handleSetThinking(record map[string]any) {
+	if s.handleUpdateFault(record) {
+		return
+	}
 	if s.active == nil {
 		s.respondError(record["id"], "set_thinking_level", "no active session")
 		return
 	}
 	level := stringValue(record, "level")
+	if rejected := os.Getenv("GO_WANT_PI_STUB_REJECT_THINKING"); rejected != "" && level == rejected {
+		s.respondError(record["id"], "set_thinking_level", "unsupported effort rejected by native: "+rejected)
+		return
+	}
 	if level == "" {
 		s.respondError(record["id"], "set_thinking_level", "invalid level")
 		return

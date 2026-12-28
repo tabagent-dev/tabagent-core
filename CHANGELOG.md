@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Classify explicit native settings update rejections (`*jsonrpc.RPCError` and `*pirpc.CommandError`) as `core.KindNativeRejection` across `driver/claude`, `driver/codex`, `driver/grok`, and `driver/pi`, while preserving underlying cause chains and keeping transport/process faults classified as `core.KindNativeFailure`.
+
+### Added
+- Deterministic offline settings passthrough and native-rejection contract tests covering all 7 drivers (`driver/claude`, `driver/codex`, `driver/opencode`, `driver/grok`, `driver/cursor`, `driver/antigravity`, and `driver/pi`).
+
 ## [0.1.0] - 2026-12-28
 
 ### Added

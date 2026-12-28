@@ -466,14 +466,33 @@ func (s *grokStub) scopeValues(scope string) map[string]any {
 
 func (s *grokStub) handleConfigUpdate(msg stubMessage) {
 	params := decodeObj(msg.Params)
+	if fault := os.Getenv("GO_WANT_GROK_STUB_UPDATE_FAULT"); fault != "" {
+		switch fault {
+		case "malformed":
+			s.writeRaw("{not valid grok json")
+			return
+		case "crash":
+			_, _ = os.Stderr.WriteString("simulated grok update crash")
+			os.Exit(3)
+		}
+	}
 	scope := stringField(params, "scope")
 	if scope == "" {
 		scope = "global"
 	}
 	values := s.scopeValues(scope)
 	if incoming, ok := params["values"].(map[string]any); ok {
+		if rejected := os.Getenv("GO_WANT_GROK_STUB_REJECT_EFFORT"); rejected != "" && stringField(incoming, "effort") == rejected {
+			s.respondError(msg.ID, -32602, "unsupported effort rejected by native: "+rejected)
+			return
+		}
 		for key, value := range incoming {
 			values[key] = value
+		}
+		if logPath := os.Getenv("GO_WANT_GROK_STUB_CONFIG_LOG"); logPath != "" {
+			if data, err := json.Marshal(values); err == nil {
+				_ = os.WriteFile(logPath, data, 0o600)
+			}
 		}
 	}
 	s.respond(msg.ID, map[string]any{"values": values})

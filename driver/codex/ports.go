@@ -269,7 +269,7 @@ func (d *Driver) UpdateSettings(ctx context.Context, scope port.SettingsScope, v
 	}
 	updated, err := client.ThreadSettingsUpdate(ctx, string(scope), values)
 	if err != nil {
-		return port.Settings{}, driverutil.OperationError(driverName, "UpdateSettings", core.KindNativeFailure, err)
+		return port.Settings{}, driverutil.SettingsUpdateError(driverName, "UpdateSettings", err)
 	}
 	if updated == nil {
 		updated = map[string]any{}
