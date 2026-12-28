@@ -1,0 +1,33 @@
+# Binaries and build outputs
+/bin/
+/dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Coverage and profiling artifacts
+coverage.txt
+coverage.html
+*.prof
+
+# Local environment and secrets
+.env
+.env.*
+*.key
+*.pem
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Local temporary verification outputs
+.tmp/
+tmp/

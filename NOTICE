@@ -1,0 +1,21 @@
+tabagent-core
+Copyright (c) 2026 tabagent-core Contributors
+
+Licensed under the MIT License (see LICENSE).
+
+Third-Party Trademarks and Terms of Service Notice:
+
+This repository provides an open-source Go SDK and adapter abstractions for
+interoperating with independently distributed AI Coding Agent command-line
+tools and SDKs (including Codex, OpenCode, Claude Code, Grok, Antigravity,
+Cursor, and Pi).
+
+All third-party product names, logos, and trademarks are the property of their
+respective owners. Use of these names is strictly for identification and
+interoperability purposes and does not imply endorsement, sponsorship, or
+affiliation.
+
+This project does not bundle, host, or redistribute proprietary third-party
+binaries. Users are solely responsible for obtaining authorized access,
+managing their own credentials, and complying with each upstream provider's
+applicable license and terms of service.
