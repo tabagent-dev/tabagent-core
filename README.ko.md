@@ -26,7 +26,8 @@
 +-----------------------------------------------------------------------+
 |  Independent Driver Packages (import only what you need)              |
 |  driver/codex  driver/opencode  driver/claude  driver/grok            |
-|  driver/antigravity  driver/cursor  driver/pi                         |
+|  driver/antigravity  driver/cursor  driver/pi  driver/qwen            |
+|  driver/kimi  driver/minimax                                          |
 +-------------------+-------------------------------+-------------------+
                     |                               |
                     v                               v
@@ -41,9 +42,9 @@
 
 ## 드라이버 지원 매트릭스
 
-7개 드라이버는 v0.1 단계별 PR(기반 및 가드레일 → 초기 프로토콜 군 → 전체 7개 드라이버 및 검증)로 순차 배포됩니다. 모든 드라이버는 병합 전 전체 `conformance` 테스트 스위트를 통과해야 합니다.
+10개의 독립 드라이버는 모두 병합 전 공개 `conformance` 계약 테스트 스위트를 통과해야 합니다.
 
-| 드라이버 | 전송 계열 | 핵심 API | 카탈로그 및 히스토리 | 모델 및 설정 | 런타임 전제 조건 | v0.1 일정 |
+| 드라이버 | 전송 계열 | 핵심 API | 카탈로그 및 히스토리 | 모델 및 설정 | 런타임 전제 조건 | 상태 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `codex` | JSON-RPC (`app-server`) | 전체 지원 | 지원 | 지원 | 순수 Go + Codex CLI | 사용 가능 |
 | `opencode` | HTTP REST + SSE (`serve`) | 전체 지원 | 지원 | 지원 | 순수 Go + OpenCode 2.x CLI | 사용 가능 |
@@ -52,6 +53,9 @@
 | `antigravity` | ACP + 헤드리스 CLI | 전체 지원 | 지원 | 지원 | 순수 Go + Antigravity CLI | 사용 가능 |
 | `pi` | 네이티브 stdio RPC | 전체 지원 | 지원 | 지원 | 순수 Go + Pi CLI | 사용 가능 |
 | `claude` | 격리된 SDK 브리지 | 전체 지원 | 지원 | 지원 | Node.js >= 18.14.0 + Claude Agent SDK | 사용 가능 |
+| `qwen` | ACP (`qwen --acp`) | 전체 지원 | 지원 | 지원 | 순수 Go + Qwen Code CLI (Node.js >= 22.0.0) | 사용 가능 |
+| `kimi` | ACP (`kimi acp`) | 전체 지원 | 지원 | 지원 | 순수 Go + Kimi Code CLI v2 | 사용 가능 |
+| `minimax` | ACP (`mcode acp --no-ptc`) | 전체 지원 | 지원 | 지원 | 순수 Go + MiniMax Code CLI (Node.js >= 22.19) | 사용 가능 |
 
 네이티브 런타임이 지원하지 않는 선택 기능은 조용히 저하하거나 종료 상태를 위조하지 않고 항상 `core.ErrUnsupported`를 감싼 구조화 오류를 반환합니다. 자세한 내용은 영문 [ADR-0002](docs/adr/0002-error-contract-and-capability-declarations.md)을 참고하세요.
 

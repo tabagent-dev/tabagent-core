@@ -26,7 +26,8 @@ Modern AI Coding Agents expose incompatible transports (JSON-RPC over stdio, loc
 +-----------------------------------------------------------------------+
 |  Independent Driver Packages (import only what you need)              |
 |  driver/codex  driver/opencode  driver/claude  driver/grok            |
-|  driver/antigravity  driver/cursor  driver/pi                         |
+|  driver/antigravity  driver/cursor  driver/pi  driver/qwen            |
+|  driver/kimi  driver/minimax                                          |
 +-------------------+-------------------------------+-------------------+
                     |                               |
                     v                               v
@@ -41,9 +42,9 @@ Dependency direction is strictly one-way and mechanically verified in CI: `core`
 
 ## Driver Support Matrix
 
-Drivers are rolled out in staged v0.1 PRs (foundation & harness -> initial protocol families -> full 7-driver release). Every driver must pass the full `conformance` contract suite before landing.
+All 10 independent drivers are verified against the public `conformance` contract suite before landing.
 
-| Driver | Transport Family | Core API | Catalog & History | Models & Settings | Runtime Prerequisite | v0.1 Rollout |
+| Driver | Transport Family | Core API | Catalog & History | Models & Settings | Runtime Prerequisite | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | `codex` | JSON-RPC (`app-server`) | Full | Supported | Supported | Pure Go + Codex CLI | Available |
 | `opencode` | HTTP REST + SSE (`serve`) | Full | Supported | Supported | Pure Go + OpenCode 2.x CLI | Available |
@@ -52,6 +53,9 @@ Drivers are rolled out in staged v0.1 PRs (foundation & harness -> initial proto
 | `antigravity` | ACP + headless CLI | Full | Supported | Supported | Pure Go + Antigravity CLI | Available |
 | `pi` | Native stdio RPC | Full | Supported | Supported | Pure Go + Pi CLI | Available |
 | `claude` | Isolated SDK bridge | Full | Supported | Supported | Node.js >= 18.14.0 + Claude Agent SDK | Available |
+| `qwen` | ACP (`qwen --acp`) | Full | Supported | Supported | Pure Go + Qwen Code CLI (Node.js >= 22.0.0) | Available |
+| `kimi` | ACP (`kimi acp`) | Full | Supported | Supported | Pure Go + Kimi Code CLI v2 | Available |
+| `minimax` | ACP (`mcode acp --no-ptc`) | Full | Supported | Supported | Pure Go + MiniMax Code CLI (Node.js >= 22.19) | Available |
 
 Optional capabilities not supported by a given native runtime always return a structured error wrapping `core.ErrUnsupported` rather than silently degrading or synthesizing terminal states. See [ADR-0002](docs/adr/0002-error-contract-and-capability-declarations.md).
 

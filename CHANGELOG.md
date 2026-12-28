@@ -7,11 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Three new independent ACP driver packages (`driver/qwen`, `driver/kimi`, and `driver/minimax`) implementing `core.Driver`, `port.SessionCatalog`, `port.HistoryReader`, and `port.ModelAndSettings` with full `conformance`, settings passthrough, and authentication-required test suites.
+- `core.KindAuthRequired` (`"auth_required"`) error kind and `core.ErrAuthenticationRequired` sentinel, with ACP authentication-required classification preserving underlying `*jsonrpc.RPCError` cause chains across start, session creation, prompt streaming, and settings updates.
+- Reference CLI (`cmd/tabagent-core`), `tools/liveverify`, and ephemeral Docker isolated verification harness (`scripts/docker-verify/`) extended to all 10 drivers, upgrading the Docker Node.js runtime base to `node:22-bookworm-slim` for Node.js >= 22 CLI prerequisites.
+- Deterministic offline settings passthrough and native-rejection contract tests covering all 7 existing drivers (`driver/claude`, `driver/codex`, `driver/opencode`, `driver/grok`, `driver/cursor`, `driver/antigravity`, and `driver/pi`).
+- Synchronized 8-language README driver matrices and `NOTICE` updated to cover all 10 drivers.
+
+### Changed
+- Shared ACP driver respects declared `core.Feature` flags, rejecting `ApprovalAlways` and omitting approve-always prompt options when undeclared.
+
 ### Fixed
 - Classify explicit native settings update rejections (`*jsonrpc.RPCError` and `*pirpc.CommandError`) as `core.KindNativeRejection` across `driver/claude`, `driver/codex`, `driver/grok`, and `driver/pi`, while preserving underlying cause chains and keeping transport/process faults classified as `core.KindNativeFailure`.
-
-### Added
-- Deterministic offline settings passthrough and native-rejection contract tests covering all 7 drivers (`driver/claude`, `driver/codex`, `driver/opencode`, `driver/grok`, `driver/cursor`, `driver/antigravity`, and `driver/pi`).
 
 ## [0.1.0] - 2026-12-28
 

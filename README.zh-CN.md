@@ -26,7 +26,8 @@
 +-----------------------------------------------------------------------+
 |  Independent Driver Packages (import only what you need)              |
 |  driver/codex  driver/opencode  driver/claude  driver/grok            |
-|  driver/antigravity  driver/cursor  driver/pi                         |
+|  driver/antigravity  driver/cursor  driver/pi  driver/qwen            |
+|  driver/kimi  driver/minimax                                          |
 +-------------------+-------------------------------+-------------------+
                     |                               |
                     v                               v
@@ -41,9 +42,9 @@
 
 ## 驱动支持矩阵
 
-全部 7 家驱动按 v0.1 分阶段 PR 落地（底座与护栏 → 首批协议族驱动 → 全量 7 家与验证）。每一家驱动合入前均须通过完整 `conformance` 契约测试套件。
+全部 10 家独立驱动合入前均须通过完整 `conformance` 契约测试套件验证。
 
-| 驱动 | 底层协议族 | 核心层 | 目录与历史 | 模型与设置 | 运行前提 | v0.1 节奏 |
+| 驱动 | 底层协议族 | 核心层 | 目录与历史 | 模型与设置 | 运行前提 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `codex` | JSON-RPC (`app-server`) | 完整支持 | 支持 | 支持 | 纯 Go + Codex CLI | 已可用 |
 | `opencode` | HTTP REST + SSE (`serve`) | 完整支持 | 支持 | 支持 | 纯 Go + OpenCode 2.x CLI | 已可用 |
@@ -52,6 +53,9 @@
 | `antigravity` | ACP + 无头 CLI | 完整支持 | 支持 | 支持 | 纯 Go + Antigravity CLI | 已可用 |
 | `pi` | 原生 stdio RPC | 完整支持 | 支持 | 支持 | 纯 Go + Pi CLI | 已可用 |
 | `claude` | 隔离 SDK 桥接 | 完整支持 | 支持 | 支持 | Node.js >= 18.14.0 + Claude Agent SDK | 已可用 |
+| `qwen` | ACP (`qwen --acp`) | 完整支持 | 支持 | 支持 | 纯 Go + Qwen Code CLI (Node.js >= 22.0.0) | 已可用 |
+| `kimi` | ACP (`kimi acp`) | 完整支持 | 支持 | 支持 | 纯 Go + Kimi Code CLI v2 | 已可用 |
+| `minimax` | ACP (`mcode acp --no-ptc`) | 完整支持 | 支持 | 支持 | 纯 Go + MiniMax Code CLI (Node.js >= 22.19) | 已可用 |
 
 原生运行时不支持的可选能力一律返回包装 `core.ErrUnsupported` 的结构化错误，严禁静默降级或伪造终态。详见英文 [ADR-0002](docs/adr/0002-error-contract-and-capability-declarations.md)。
 

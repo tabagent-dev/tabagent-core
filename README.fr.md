@@ -26,7 +26,8 @@ Les AI Coding Agents modernes exposent des transports incompatibles (JSON-RPC su
 +-----------------------------------------------------------------------+
 |  Independent Driver Packages (import only what you need)              |
 |  driver/codex  driver/opencode  driver/claude  driver/grok            |
-|  driver/antigravity  driver/cursor  driver/pi                         |
+|  driver/antigravity  driver/cursor  driver/pi  driver/qwen            |
+|  driver/kimi  driver/minimax                                          |
 +-------------------+-------------------------------+-------------------+
                     |                               |
                     v                               v
@@ -41,9 +42,9 @@ Le sens des dépendances est strictement unidirectionnel et vérifié automatiqu
 
 ## Matrice de prise en charge des pilotes
 
-Les 7 pilotes sont livrés par étapes dans la v0.1 (socle et garde-fous → premières familles de protocoles → livraison complète des 7 pilotes). Chaque pilote doit réussir l'intégralité de la suite `conformance` avant fusion.
+Les 10 pilotes indépendants sont vérifiés par la suite publique `conformance` avant fusion.
 
-| Pilote | Famille de transport | API core | Catalogue & Historique | Modèles & Paramètres | Prérequis d'exécution | Feuille de route v0.1 |
+| Pilote | Famille de transport | API core | Catalogue & Historique | Modèles & Paramètres | Prérequis d'exécution | Statut |
 | --- | --- | --- | --- | --- | --- | --- |
 | `codex` | JSON-RPC (`app-server`) | Complet | Pris en charge | Pris en charge | Go pur + Codex CLI | Disponible |
 | `opencode` | HTTP REST + SSE (`serve`) | Complet | Pris en charge | Pris en charge | Go pur + OpenCode 2.x CLI | Disponible |
@@ -52,6 +53,9 @@ Les 7 pilotes sont livrés par étapes dans la v0.1 (socle et garde-fous → pre
 | `antigravity` | ACP + CLI headless | Complet | Pris en charge | Pris en charge | Go pur + Antigravity CLI | Disponible |
 | `pi` | RPC natif stdio | Complet | Pris en charge | Pris en charge | Go pur + Pi CLI | Disponible |
 | `claude` | Pont SDK isolé | Complet | Pris en charge | Pris en charge | Node.js >= 18.14.0 + Claude Agent SDK | Disponible |
+| `qwen` | ACP (`qwen --acp`) | Complet | Pris en charge | Pris en charge | Go pur + Qwen Code CLI (Node.js >= 22.0.0) | Disponible |
+| `kimi` | ACP (`kimi acp`) | Complet | Pris en charge | Pris en charge | Go pur + Kimi Code CLI v2 | Disponible |
+| `minimax` | ACP (`mcode acp --no-ptc`) | Complet | Pris en charge | Pris en charge | Go pur + MiniMax Code CLI (Node.js >= 22.19) | Disponible |
 
 Les capacités optionnelles non prises en charge par un runtime natif retournent toujours une erreur structurée encapsulant `core.ErrUnsupported`, sans dégradation silencieuse ni état terminal fabriqué. Voir [ADR-0002](docs/adr/0002-error-contract-and-capability-declarations.md) (en anglais).
 

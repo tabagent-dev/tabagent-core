@@ -26,7 +26,8 @@ Moderne AI Coding Agents verwenden sehr unterschiedliche Protokolle (JSON-RPC ü
 +-----------------------------------------------------------------------+
 |  Independent Driver Packages (import only what you need)              |
 |  driver/codex  driver/opencode  driver/claude  driver/grok            |
-|  driver/antigravity  driver/cursor  driver/pi                         |
+|  driver/antigravity  driver/cursor  driver/pi  driver/qwen            |
+|  driver/kimi  driver/minimax                                          |
 +-------------------+-------------------------------+-------------------+
                     |                               |
                     v                               v
@@ -41,9 +42,9 @@ Die Abhängigkeitsrichtung ist strikt unidirektional und wird in der CI automati
 
 ## Treiber-Unterstützungsmatrix
 
-Alle 7 Treiber erscheinen gestaffelt in v0.1-PRs (Basis & Leitplanken → erste Protokollfamilien → vollständige 7-Treiber-Auslieferung). Jeder Treiber muss vor dem Merge die komplette `conformance`-Suite bestehen.
+Alle 10 unabhängigen Treiber werden vor dem Merge gegen die öffentliche `conformance`-Suite verifiziert.
 
-| Treiber | Protokollfamilie | Kern-API | Katalog & Verlauf | Modelle & Einstellungen | Laufzeitvoraussetzung | v0.1-Plan |
+| Treiber | Protokollfamilie | Kern-API | Katalog & Verlauf | Modelle & Einstellungen | Laufzeitvoraussetzung | Status |
 | --- | --- | --- | --- | --- | --- | --- |
 | `codex` | JSON-RPC (`app-server`) | Vollständig | Unterstützt | Unterstützt | Reines Go + Codex CLI | Verfügbar |
 | `opencode` | HTTP REST + SSE (`serve`) | Vollständig | Unterstützt | Unterstützt | Reines Go + OpenCode 2.x CLI | Verfügbar |
@@ -52,6 +53,9 @@ Alle 7 Treiber erscheinen gestaffelt in v0.1-PRs (Basis & Leitplanken → erste 
 | `antigravity` | ACP + Headless-CLI | Vollständig | Unterstützt | Unterstützt | Reines Go + Antigravity CLI | Verfügbar |
 | `pi` | Natives stdio-RPC | Vollständig | Unterstützt | Unterstützt | Reines Go + Pi CLI | Verfügbar |
 | `claude` | Isolierte SDK-Bridge | Vollständig | Unterstützt | Unterstützt | Node.js >= 18.14.0 + Claude Agent SDK | Verfügbar |
+| `qwen` | ACP (`qwen --acp`) | Vollständig | Unterstützt | Unterstützt | Reines Go + Qwen Code CLI (Node.js >= 22.0.0) | Verfügbar |
+| `kimi` | ACP (`kimi acp`) | Vollständig | Unterstützt | Unterstützt | Reines Go + Kimi Code CLI v2 | Verfügbar |
+| `minimax` | ACP (`mcode acp --no-ptc`) | Vollständig | Unterstützt | Unterstützt | Reines Go + MiniMax Code CLI (Node.js >= 22.19) | Verfügbar |
 
 Nicht unterstützte optionale Funktionen liefern stets einen strukturierten Fehler mit umschlossenem `core.ErrUnsupported` statt stiller Rückstufung oder synthetischer Endzustände. Siehe [ADR-0002](docs/adr/0002-error-contract-and-capability-declarations.md) (Englisch).
 
