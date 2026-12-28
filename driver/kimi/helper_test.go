@@ -19,5 +19,6 @@ func TestHelperProcess(t *testing.T) {
 			Reasoning:     true,
 			ContextWindow: 200000,
 		}},
+		StrictSessionCwd: true,
 	})
 }
