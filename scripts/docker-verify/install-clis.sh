@@ -1,0 +1,382 @@
+#!/usr/bin/env bash
+# Fetches official Linux agent packages on demand inside the ephemeral
+# verification container. Proprietary binaries are never committed to git.
+set -euo pipefail
+
+PREFIX="/opt/agent-bin"
+SDK_PREFIX="/opt/claude-sdk"
+CACHE_DIR="/tmp/agent-cache"
+PLATFORM=""
+DRIVER="all"
+SKIP_CLAUDE_SDK=0
+DRY_RUN=0
+
+usage() {
+  cat <<'USAGE'
+Usage: scripts/docker-verify/install-clis.sh [flags]
+
+Flags:
+  --driver <all|codex|opencode|grok|cursor|antigravity|pi|claude>
+  --platform <linux/arm64|linux/amd64>
+  --prefix <dir>          install prefix for agent CLIs (default: /opt/agent-bin)
+  --sdk-prefix <dir>      install prefix for @anthropic-ai/claude-agent-sdk (default: /opt/claude-sdk)
+  --cache-dir <dir>       download and npm cache directory (default: /tmp/agent-cache)
+  --skip-claude-sdk       do not install the Claude Agent SDK package
+  --dry-run               print planned install actions without network access
+  -h, --help              show this help
+
+Official package sources:
+  codex       npm @openai/codex
+  opencode    npm @opencode/cli
+  claude      npm @anthropic-ai/claude-agent-sdk
+  pi          https://github.com/earendil-works/pi/releases
+  grok        https://x.ai/cli/ official Linux release archive
+  cursor      https://downloads.cursor.com/lab/ official Linux release archive
+  antigravity https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/
+
+Official release hooks can override built-in downloads:
+  TABAGENT_INSTALL_PI_HOOK
+  TABAGENT_INSTALL_GROK_HOOK
+  TABAGENT_INSTALL_CURSOR_HOOK
+  TABAGENT_INSTALL_ANTIGRAVITY_HOOK
+Each hook is a shell command run inside the container with PREFIX, PLATFORM,
+and CACHE_DIR exported.
+USAGE
+}
+
+detect_platform() {
+  case "$(uname -m)" in
+    arm64|aarch64) echo "linux/arm64" ;;
+    *) echo "linux/amd64" ;;
+  esac
+}
+
+need_value() {
+  if [ "$#" -lt 2 ]; then
+    echo "missing value for $1" >&2
+    exit 2
+  fi
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --driver)
+      need_value "$@"
+      DRIVER="$2"
+      shift 2
+      ;;
+    --driver=*)
+      DRIVER="${1#*=}"
+      shift
+      ;;
+    --platform)
+      need_value "$@"
+      PLATFORM="$2"
+      shift 2
+      ;;
+    --platform=*)
+      PLATFORM="${1#*=}"
+      shift
+      ;;
+    --prefix)
+      need_value "$@"
+      PREFIX="$2"
+      shift 2
+      ;;
+    --prefix=*)
+      PREFIX="${1#*=}"
+      shift
+      ;;
+    --sdk-prefix)
+      need_value "$@"
+      SDK_PREFIX="$2"
+      shift 2
+      ;;
+    --sdk-prefix=*)
+      SDK_PREFIX="${1#*=}"
+      shift
+      ;;
+    --cache-dir)
+      need_value "$@"
+      CACHE_DIR="$2"
+      shift 2
+      ;;
+    --cache-dir=*)
+      CACHE_DIR="${1#*=}"
+      shift
+      ;;
+    --skip-claude-sdk)
+      SKIP_CLAUDE_SDK=1
+      shift
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+PLATFORM="${PLATFORM:-$(detect_platform)}"
+case "$DRIVER" in
+  all|codex|opencode|grok|cursor|antigravity|pi|claude) ;;
+  *)
+    echo "unsupported driver: $DRIVER" >&2
+    exit 2
+    ;;
+esac
+case "$PLATFORM" in
+  linux/arm64|linux/amd64) ;;
+  *)
+    echo "unsupported platform: $PLATFORM" >&2
+    exit 2
+    ;;
+esac
+
+wants() {
+  [ "$DRIVER" = "all" ] || [ "$DRIVER" = "$1" ]
+}
+
+fetch_url() {
+  local url="$1"
+  local dest="$2"
+  if [ -s "$dest" ]; then
+    return
+  fi
+  mkdir -p "$(dirname "$dest")"
+  local partial="${dest}.part"
+  rm -f "$partial"
+  curl -fsSL --retry 3 --connect-timeout 20 --max-time 900 -o "$partial" "$url"
+  mv "$partial" "$dest"
+}
+
+sha256_hex() {
+  sha256sum "$1" | awk '{print tolower($1)}'
+}
+
+sha512_hex() {
+  sha512sum "$1" | awk '{print tolower($1)}'
+}
+
+install_npm_global() {
+  local pkg="$1"
+  echo "[install-clis] npm global package: $pkg (platform=$PLATFORM)"
+  if [ "$DRY_RUN" = "1" ]; then
+    return
+  fi
+  mkdir -p "$PREFIX"
+  npm install --global --prefix "$PREFIX" --cache "$CACHE_DIR/npm" --no-audit --no-fund "$pkg"
+}
+
+install_claude_sdk() {
+  echo "[install-clis] npm SDK package: @anthropic-ai/claude-agent-sdk (platform=$PLATFORM)"
+  if [ "$DRY_RUN" = "1" ]; then
+    return
+  fi
+  mkdir -p "$SDK_PREFIX"
+  npm install --prefix "$SDK_PREFIX" --cache "$CACHE_DIR/npm" --no-audit --no-fund \
+    --no-save --package-lock=false @anthropic-ai/claude-agent-sdk
+}
+
+run_release_hook() {
+  local name="$1"
+  local env_name="$2"
+  local hook_var="TABAGENT_INSTALL_${env_name}_HOOK"
+  local hook="${!hook_var:-}"
+  if [ -z "$hook" ]; then
+    return 1
+  fi
+  echo "[install-clis] running official release hook for $name (platform=$PLATFORM)"
+  if [ "$DRY_RUN" = "1" ]; then
+    return 0
+  fi
+  PATH="$PREFIX/bin:$PREFIX:$PATH" PREFIX="$PREFIX" PLATFORM="$PLATFORM" CACHE_DIR="$CACHE_DIR" \
+    bash -c "$hook"
+  return 0
+}
+
+install_pi() {
+  if run_release_hook pi PI; then
+    return
+  fi
+  echo "[install-clis] downloading official pi Linux release (platform=$PLATFORM)"
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "[install-clis] pi release: https://github.com/earendil-works/pi/releases"
+    return
+  fi
+  local arch tag asset cache_sums expected actual archive
+  case "$PLATFORM" in
+    linux/arm64) arch="arm64" ;;
+    linux/amd64) arch="x64" ;;
+  esac
+  tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/earendil-works/pi/releases/latest | sed 's#.*/tag/##')
+  if [ -z "$tag" ]; then
+    echo "failed to resolve latest pi release tag" >&2
+    exit 1
+  fi
+  asset="pi-linux-${arch}.tar.gz"
+  archive="$CACHE_DIR/downloads/pi-${tag}-linux-${arch}.tar.gz"
+  fetch_url "https://github.com/earendil-works/pi/releases/download/${tag}/${asset}" "$archive"
+  cache_sums="$CACHE_DIR/downloads/pi-${tag}-SHA256SUMS"
+  fetch_url "https://github.com/earendil-works/pi/releases/download/${tag}/SHA256SUMS" "$cache_sums"
+  expected=$(grep -E "[ *]${asset}$" "$cache_sums" | awk '{print tolower($1)}' | head -1)
+  actual=$(sha256_hex "$archive")
+  if [ -n "$expected" ] && [ "$expected" != "$actual" ]; then
+    echo "pi checksum verification failed" >&2
+    exit 1
+  fi
+  rm -rf "$PREFIX/pi"
+  mkdir -p "$PREFIX/pi" "$PREFIX/bin"
+  tar --strip-components=1 -xzf "$archive" -C "$PREFIX/pi"
+  chmod +x "$PREFIX/pi/pi"
+  ln -sf ../pi/pi "$PREFIX/bin/pi"
+}
+
+install_grok() {
+  if run_release_hook grok GROK; then
+    return
+  fi
+  echo "[install-clis] downloading official grok Linux release (platform=$PLATFORM)"
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "[install-clis] grok release: https://x.ai/cli/"
+    return
+  fi
+  local arch version url fallback archive
+  case "$PLATFORM" in
+    linux/arm64) arch="aarch64" ;;
+    linux/amd64) arch="x86_64" ;;
+  esac
+  version=$(curl -fsSL --retry 3 --connect-timeout 20 --max-time 60 https://x.ai/cli/stable | tr -d '\r\n ')
+  if [ -z "$version" ]; then
+    echo "failed to resolve latest grok version" >&2
+    exit 1
+  fi
+  url="https://x.ai/cli/grok-${version}-linux-${arch}"
+  fallback="https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-${version}-linux-${arch}"
+  archive="$CACHE_DIR/downloads/grok-${version}-linux-${arch}"
+  if ! fetch_url "$url" "$archive"; then
+    fetch_url "$fallback" "$archive"
+  fi
+  mkdir -p "$PREFIX/bin"
+  install -m 0755 "$archive" "$PREFIX/bin/grok"
+  ln -sf grok "$PREFIX/bin/agent"
+}
+
+install_cursor() {
+  if run_release_hook cursor CURSOR; then
+    return
+  fi
+  echo "[install-clis] downloading official cursor-agent Linux release (platform=$PLATFORM)"
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "[install-clis] cursor release: https://downloads.cursor.com/lab/"
+    return
+  fi
+  local arch script template url version archive sha_file expected actual
+  case "$PLATFORM" in
+    linux/arm64) arch="arm64" ;;
+    linux/amd64) arch="x64" ;;
+  esac
+  script="$CACHE_DIR/downloads/cursor-install.sh"
+  fetch_url "https://cursor.com/install" "$script"
+  template=$(sed -n 's/^DOWNLOAD_URL="\(.*\)"$/\1/p' "$script" | head -1)
+  if [ -z "$template" ]; then
+    echo "failed to resolve cursor download template" >&2
+    exit 1
+  fi
+  url=$(printf '%s' "$template" | sed -e 's/${OS}/linux/g' -e "s/\${ARCH}/${arch}/g")
+  version=$(printf '%s' "$url" | sed -E 's#.*/lab/([^/]+)/.*#\1#')
+  archive="$CACHE_DIR/downloads/cursor-agent-${version}-linux-${arch}.tar.gz"
+  fetch_url "$url" "$archive"
+  sha_file="${archive}.sha256"
+  fetch_url "${url}.sha256" "$sha_file"
+  expected=$(awk '{print tolower($1)}' "$sha_file" | head -1)
+  actual=$(sha256_hex "$archive")
+  if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
+    echo "cursor checksum verification failed" >&2
+    exit 1
+  fi
+  rm -rf "$PREFIX/cursor-agent"
+  mkdir -p "$PREFIX/cursor-agent" "$PREFIX/bin"
+  tar --strip-components=1 -xzf "$archive" -C "$PREFIX/cursor-agent"
+  chmod +x "$PREFIX/cursor-agent/cursor-agent"
+  ln -sf ../cursor-agent/cursor-agent "$PREFIX/bin/cursor-agent"
+  ln -sf ../cursor-agent/cursor-agent "$PREFIX/bin/agent"
+}
+
+install_antigravity() {
+  if run_release_hook antigravity ANTIGRAVITY; then
+    return
+  fi
+  echo "[install-clis] downloading official antigravity CLI Linux release (platform=$PLATFORM)"
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "[install-clis] antigravity manifest: https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/"
+    return
+  fi
+  local manifest_platform manifest manifest_file url version archive expected actual
+  case "$PLATFORM" in
+    linux/arm64) manifest_platform="linux_arm64" ;;
+    linux/amd64) manifest_platform="linux_amd64" ;;
+  esac
+  manifest_file="$CACHE_DIR/downloads/antigravity-manifest-${manifest_platform}.json"
+  fetch_url "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${manifest_platform}.json" "$manifest_file"
+  manifest=$(cat "$manifest_file")
+  version=$(printf '%s' "$manifest" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+  url=$(printf '%s' "$manifest" | sed -n 's/.*"url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+  if [ -z "$url" ]; then
+    echo "failed to resolve antigravity download URL" >&2
+    exit 1
+  fi
+  archive="$CACHE_DIR/downloads/antigravity-${version}-${manifest_platform}.tar.gz"
+  fetch_url "$url" "$archive"
+  expected=$(printf '%s' "$manifest" | sed -n 's/.*"sha512"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+  if [ -n "$expected" ]; then
+    actual=$(sha512_hex "$archive")
+    if [ "$expected" != "$actual" ]; then
+      echo "antigravity checksum verification failed" >&2
+      exit 1
+    fi
+  fi
+  mkdir -p "$PREFIX/bin"
+  rm -f "$PREFIX/bin/antigravity"
+  tar -xzf "$archive" -C "$PREFIX/bin"
+  chmod +x "$PREFIX/bin/antigravity"
+  ln -sf antigravity "$PREFIX/bin/agy"
+}
+
+if [ "$DRY_RUN" != "1" ]; then
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "npm is required to install official npm packages" >&2
+    exit 1
+  fi
+  mkdir -p "$CACHE_DIR/npm" "$CACHE_DIR/downloads" "$PREFIX/bin"
+fi
+
+if wants codex; then
+  install_npm_global "@openai/codex"
+fi
+if wants opencode; then
+  install_npm_global "@opencode/cli"
+fi
+if wants claude && [ "$SKIP_CLAUDE_SDK" != "1" ]; then
+  install_claude_sdk
+fi
+if wants pi; then
+  install_pi
+fi
+if wants grok; then
+  install_grok
+fi
+if wants cursor; then
+  install_cursor
+fi
+if wants antigravity; then
+  install_antigravity
+fi
