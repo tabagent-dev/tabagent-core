@@ -24,7 +24,7 @@ usage() {
 Usage: scripts/docker-verify/run.sh [flags]
 
 Flags:
-  --driver <all|codex|opencode|grok|cursor|antigravity|pi|claude>
+  --driver <all|codex|opencode|grok|cursor|antigravity|pi|claude|qwen|kimi|minimax>
   --platform <linux/arm64|linux/amd64>
   --cred-dir <dir>      read-only credential directory (default: ~/.config/tabagent-core)
   --bin-dir <dir>       optional read-only host directory containing agent CLIs
@@ -52,13 +52,17 @@ model_for_driver() {
     grok) echo "grok-4.6" ;;
     cursor) echo "default" ;;
     antigravity) echo "gemini-helium" ;;
+    qwen) echo "qwen3.8-flash" ;;
+    kimi) echo "kimi-k3.2-flash" ;;
+    minimax) echo "custom_provider:opencode-go/minimax-m3.1-flash" ;;
   esac
 }
 
 effort_for_driver() {
   case "$1" in
-    codex|grok|claude|antigravity) echo "medium" ;;
+    codex|grok|claude|antigravity|qwen|minimax) echo "medium" ;;
     opencode|pi) echo "high" ;;
+    kimi) echo "low" ;;
     cursor) echo "" ;;
   esac
 }
@@ -85,6 +89,15 @@ cred_files_for_driver() {
       ;;
     claude)
       echo "opencode_go_api_key.txt:opencode_go_api_key.txt claude_settings.json:claude/settings.json claude/.credentials.json:claude/.credentials.json claude/settings.json:claude/settings.json .claude/.credentials.json:claude/.credentials.json"
+      ;;
+    qwen)
+      echo "opencode_go_api_key.txt:opencode_go_api_key.txt qwen/settings.json:${CREDS_HOME}/.qwen/settings.json qwen_settings.json:${CREDS_HOME}/.qwen/settings.json"
+      ;;
+    kimi)
+      echo "opencode_go_api_key.txt:opencode_go_api_key.txt kimi/config.toml:${CREDS_HOME}/.kimi-code/config.toml kimi_config.toml:${CREDS_HOME}/.kimi-code/config.toml"
+      ;;
+    minimax)
+      echo "opencode_go_api_key.txt:opencode_go_api_key.txt minimax/config.yaml:${CREDS_HOME}/.minimax/config.yaml minimax_config.yaml:${CREDS_HOME}/.minimax/config.yaml"
       ;;
   esac
 }
@@ -194,7 +207,7 @@ PLATFORM="${PLATFORM:-$(detect_platform)}"
 CRED_DIR="${CRED_DIR:-$HOME/.config/tabagent-core}"
 
 case "$DRIVER" in
-  all|codex|opencode|grok|cursor|antigravity|pi|claude) ;;
+  all|codex|opencode|grok|cursor|antigravity|pi|claude|qwen|kimi|minimax) ;;
   *)
     echo "unsupported driver: $DRIVER" >&2
     exit 2
@@ -233,7 +246,7 @@ if [ -n "$CACHE_DIR" ]; then
 fi
 
 if [ "$DRIVER" = "all" ]; then
-  DRIVERS="codex opencode grok cursor antigravity pi claude"
+  DRIVERS="codex opencode grok cursor antigravity pi claude qwen kimi minimax"
 else
   DRIVERS="$DRIVER"
 fi
@@ -327,7 +340,7 @@ for name in $DRIVERS; do
     run_args+=(-e "REPORT_PATH=/tmp/reports/$name.json")
   fi
 
-  for key in OPENAI_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN XAI_API_KEY GEMINI_API_KEY GOOGLE_API_KEY CURSOR_API_KEY OPENCODE_API_KEY PI_API_KEY TABAGENT_CLAUDE_MODELS_JSON TABAGENT_CLAUDE_BASE_URL TABAGENT_INSTALL_PI_HOOK TABAGENT_INSTALL_GROK_HOOK TABAGENT_INSTALL_CURSOR_HOOK TABAGENT_INSTALL_ANTIGRAVITY_HOOK; do
+  for key in OPENAI_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN XAI_API_KEY GEMINI_API_KEY GOOGLE_API_KEY CURSOR_API_KEY OPENCODE_API_KEY PI_API_KEY QWEN_API_KEY KIMI_API_KEY MINIMAX_API_KEY TABAGENT_CLAUDE_MODELS_JSON TABAGENT_CLAUDE_BASE_URL TABAGENT_INSTALL_PI_HOOK TABAGENT_INSTALL_GROK_HOOK TABAGENT_INSTALL_CURSOR_HOOK TABAGENT_INSTALL_ANTIGRAVITY_HOOK TABAGENT_INSTALL_QWEN_HOOK TABAGENT_INSTALL_KIMI_HOOK TABAGENT_INSTALL_MINIMAX_HOOK; do
     if [ -n "${!key:-}" ]; then
       run_args+=(-e "$key")
     fi

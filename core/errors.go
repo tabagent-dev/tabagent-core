@@ -14,6 +14,7 @@ type ErrorKind string
 const (
 	KindNativeRejection ErrorKind = "native_rejection"
 	KindNativeFailure   ErrorKind = "native_failure"
+	KindAuthRequired    ErrorKind = "auth_required"
 	KindTimeout         ErrorKind = "timeout"
 	KindUnavailable     ErrorKind = "unavailable"
 	KindInternal        ErrorKind = "internal"

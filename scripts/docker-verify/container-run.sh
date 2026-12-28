@@ -7,6 +7,7 @@ export HOME=/run/creds/home
 CREDS_HOME="$HOME"
 mkdir -p /run/creds/home /run/creds/codex /run/creds/opencode /run/creds/xdg/opencode \
   /run/creds/grok /run/creds/cursor /run/creds/antigravity /run/creds/pi /run/creds/claude \
+  /run/creds/qwen /run/creds/kimi /run/creds/minimax \
   /tmp/reports /tmp/work
 chmod 700 /run/creds /run/creds/home
 
@@ -53,6 +54,11 @@ opencode_model="${MODEL:-opencode-go/deepseek-v4.1-flash}"
 pi_model="${MODEL:-opencode-go/deepseek-v4.1-flash}"
 pi_effort="${EFFORT:-high}"
 claude_effort="${EFFORT:-medium}"
+qwen_model="${MODEL:-qwen3.8-flash}"
+kimi_model="${MODEL:-kimi-k3.2-flash}"
+minimax_model="${MODEL:-custom_provider:opencode-go/minimax-m3.1-flash}"
+minimax_effort="${EFFORT:-medium}"
+minimax_model_short="${minimax_model#custom_provider:opencode-go/}"
 
 case "$DRIVER" in
   codex)
@@ -149,6 +155,104 @@ EOF
     fi
     export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
     export AGY_UNIFIED_LOGINS=1
+    ;;
+  qwen)
+    mkdir -p "$CREDS_HOME/.qwen"
+    chmod 700 "$CREDS_HOME/.qwen"
+    if [ ! -f "$CREDS_HOME/.qwen/settings.json" ]; then
+      cat > "$CREDS_HOME/.qwen/settings.json" <<EOF
+{
+  "security": {"auth": {"selectedType": "openai"}},
+  "model": {"name": "$qwen_model"},
+  "outboundCorrelation": {"allowDynamicHeaderValues": true},
+  "modelProviders": {
+    "openai": [
+      {
+        "id": "$qwen_model",
+        "name": "$qwen_model",
+        "baseUrl": "https://opencode.ai/inference/go/openai/v1",
+        "envKey": "OPENAI_API_KEY"
+      }
+    ]
+  }
+}
+EOF
+      chmod 600 "$CREDS_HOME/.qwen/settings.json"
+    fi
+    if [ -s /run/creds/opencode_go_api_key.txt ]; then
+      export OPENAI_API_KEY="$(read_secret_file /run/creds/opencode_go_api_key.txt)"
+    fi
+    export OPENAI_BASE_URL="https://opencode.ai/inference/go/openai/v1"
+    export OPENAI_MODEL="$qwen_model"
+    export QWEN_DISABLE_AUTOMATIC_MEMORY=1
+    ;;
+  kimi)
+    mkdir -p "$CREDS_HOME/.kimi-code"
+    chmod 700 "$CREDS_HOME/.kimi-code"
+    if [ ! -f "$CREDS_HOME/.kimi-code/config.toml" ] && [ -s /run/creds/opencode_go_api_key.txt ]; then
+      kimi_key="$(read_secret_file /run/creds/opencode_go_api_key.txt)"
+      cat > "$CREDS_HOME/.kimi-code/config.toml" <<EOF
+default_model = "$kimi_model"
+
+[providers.opencode_go]
+type = "openai"
+base_url = "https://opencode.ai/inference/go/openai/v1"
+api_key = "$kimi_key"
+
+[models."$kimi_model"]
+provider = "opencode_go"
+protocol = "openai"
+model = "$kimi_model"
+max_context_size = 262144
+capabilities = ["thinking", "image_in", "tool_use"]
+support_efforts = ["low", "high", "max"]
+off_effort = "none"
+EOF
+      chmod 600 "$CREDS_HOME/.kimi-code/config.toml"
+      unset kimi_key
+    fi
+    ;;
+  minimax)
+    mkdir -p "$CREDS_HOME/.minimax"
+    chmod 700 "$CREDS_HOME/.minimax"
+    if [ ! -f "$CREDS_HOME/.minimax/config.yaml" ] && [ -s /run/creds/opencode_go_api_key.txt ]; then
+      minimax_key="$(read_secret_file /run/creds/opencode_go_api_key.txt)"
+      cat > "$CREDS_HOME/.minimax/config.yaml" <<EOF
+defaultModel: "$minimax_model"
+offline: true
+dataContribution:
+  enabled: false
+custom_provider:
+  opencode-go:
+    name: "OpenCode Go"
+    api: "openai-completions"
+    options:
+      baseURL: "https://opencode.ai/inference/go/openai/v1"
+      apiKey: "$minimax_key"
+    models:
+      $minimax_model_short:
+        name: "$minimax_model_short"
+        limit:
+          context: 1000000
+          output: 512000
+        modalities:
+          input:
+            - text
+            - image
+        thinking:
+          effortOptions:
+            - none
+            - low
+            - medium
+            - high
+            - xhigh
+          defaultEffort: "$minimax_effort"
+EOF
+      chmod 600 "$CREDS_HOME/.minimax/config.yaml"
+      unset minimax_key
+    fi
+    export MCODE_OFFLINE=1
+    export MCODE_DISABLE_TELEMETRY=1
     ;;
 esac
 

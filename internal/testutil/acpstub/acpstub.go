@@ -202,7 +202,22 @@ func (s *stub) handleCancel(msg message) {
 	cancel()
 }
 
+func (s *stub) requireAuthentication(msg message) bool {
+	mode := strings.TrimSpace(os.Getenv("GO_WANT_ACP_STUB_AUTH_REQUIRED"))
+	if mode == "" {
+		return false
+	}
+	if mode != "all" && mode != msg.Method {
+		return false
+	}
+	s.respondError(msg.ID, -32000, "Authentication required: please sign in or configure a model first.")
+	return true
+}
+
 func (s *stub) handleMethod(msg message) {
+	if s.requireAuthentication(msg) {
+		return
+	}
 	switch msg.Method {
 	case "initialize":
 		s.handleInitialize(msg)

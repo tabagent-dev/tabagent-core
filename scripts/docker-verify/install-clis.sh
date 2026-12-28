@@ -16,7 +16,7 @@ usage() {
 Usage: scripts/docker-verify/install-clis.sh [flags]
 
 Flags:
-  --driver <all|codex|opencode|grok|cursor|antigravity|pi|claude>
+  --driver <all|codex|opencode|grok|cursor|antigravity|pi|claude|qwen|kimi|minimax>
   --platform <linux/arm64|linux/amd64>
   --prefix <dir>          install prefix for agent CLIs (default: /opt/agent-bin)
   --sdk-prefix <dir>      install prefix for @anthropic-ai/claude-agent-sdk (default: /opt/claude-sdk)
@@ -33,12 +33,18 @@ Official package sources:
   grok        https://x.ai/cli/ official Linux release archive
   cursor      https://downloads.cursor.com/lab/ official Linux release archive
   antigravity https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/
+  qwen        npm @qwen-code/qwen-code
+  kimi        https://code.kimi.ai/kimi-code/ or https://code.kimi.com/kimi-code/ official native binary
+  minimax     npm @minimax-ai/code
 
 Official release hooks can override built-in downloads:
   TABAGENT_INSTALL_PI_HOOK
   TABAGENT_INSTALL_GROK_HOOK
   TABAGENT_INSTALL_CURSOR_HOOK
   TABAGENT_INSTALL_ANTIGRAVITY_HOOK
+  TABAGENT_INSTALL_QWEN_HOOK
+  TABAGENT_INSTALL_KIMI_HOOK
+  TABAGENT_INSTALL_MINIMAX_HOOK
 Each hook is a shell command run inside the container with PREFIX, PLATFORM,
 and CACHE_DIR exported.
 USAGE
@@ -127,7 +133,7 @@ done
 
 PLATFORM="${PLATFORM:-$(detect_platform)}"
 case "$DRIVER" in
-  all|codex|opencode|grok|cursor|antigravity|pi|claude) ;;
+  all|codex|opencode|grok|cursor|antigravity|pi|claude|qwen|kimi|minimax) ;;
   *)
     echo "unsupported driver: $DRIVER" >&2
     exit 2
@@ -351,6 +357,75 @@ install_antigravity() {
   ln -sf antigravity "$PREFIX/bin/agy"
 }
 
+install_kimi() {
+  if run_release_hook kimi KIMI; then
+    return
+  fi
+  echo "[install-clis] downloading official Kimi Code CLI Linux release (platform=$PLATFORM)"
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "[install-clis] kimi release: https://code.kimi.ai/kimi-code/"
+    return
+  fi
+  local manifest_platform mirror version manifest_file downloaded filename checksum url archive actual extracted
+  case "$PLATFORM" in
+    linux/arm64) manifest_platform="linux-arm64" ;;
+    linux/amd64) manifest_platform="linux-x64" ;;
+  esac
+  version=""
+  for mirror in code.kimi.ai code.kimi.com; do
+    if version=$(curl -fsSL --retry 3 --connect-timeout 20 --max-time 60 "https://${mirror}/kimi-code/latest" | tr -d '\r\n '); then
+      if [ -n "$version" ]; then
+        break
+      fi
+    fi
+    version=""
+  done
+  if [ -z "$version" ]; then
+    echo "failed to resolve latest kimi version" >&2
+    exit 1
+  fi
+  manifest_file="$CACHE_DIR/downloads/kimi-manifest-${version}-${manifest_platform}.json"
+  downloaded=0
+  for mirror in code.kimi.ai code.kimi.com; do
+    if curl -fsSL --retry 3 --connect-timeout 20 --max-time 60 "https://${mirror}/kimi-code/binaries/${version}/manifest.json" -o "${manifest_file}.part"; then
+      mv "${manifest_file}.part" "$manifest_file"
+      downloaded=1
+      break
+    fi
+    rm -f "${manifest_file}.part"
+  done
+  if [ "$downloaded" != "1" ]; then
+    echo "failed to download kimi manifest" >&2
+    exit 1
+  fi
+  filename=$(node -e 'const fs=require("fs");const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const a=(m.platforms||{})[process.argv[2]]||{};if(!a.filename||!a.checksum)process.exit(1);process.stdout.write(String(a.filename));' "$manifest_file" "$manifest_platform")
+  checksum=$(node -e 'const fs=require("fs");const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const a=(m.platforms||{})[process.argv[2]]||{};if(!a.filename||!a.checksum)process.exit(1);process.stdout.write(String(a.checksum));' "$manifest_file" "$manifest_platform")
+  checksum=$(printf '%s' "$checksum" | tr '[:upper:]' '[:lower:]')
+  url="https://${mirror}/kimi-code/binaries/${version}/${filename}"
+  archive="$CACHE_DIR/downloads/kimi-${version}-${manifest_platform}"
+  fetch_url "$url" "$archive"
+  actual=$(sha256_hex "$archive")
+  if [ -z "$checksum" ] || [ "$checksum" != "$actual" ]; then
+    echo "kimi checksum verification failed" >&2
+    exit 1
+  fi
+  mkdir -p "$PREFIX/bin"
+  if gzip -t "$archive" >/dev/null 2>&1; then
+    rm -rf "$PREFIX/kimi"
+    mkdir -p "$PREFIX/kimi"
+    tar -xzf "$archive" -C "$PREFIX/kimi"
+    extracted=$(find "$PREFIX/kimi" -type f -name kimi -print -quit)
+    if [ -z "$extracted" ]; then
+      echo "kimi archive missing expected executable" >&2
+      exit 1
+    fi
+    chmod +x "$extracted"
+    ln -sf "$extracted" "$PREFIX/bin/kimi"
+  else
+    install -m 0755 "$archive" "$PREFIX/bin/kimi"
+  fi
+}
+
 if [ "$DRY_RUN" != "1" ]; then
   if ! command -v npm >/dev/null 2>&1; then
     echo "npm is required to install official npm packages" >&2
@@ -379,4 +454,13 @@ if wants cursor; then
 fi
 if wants antigravity; then
   install_antigravity
+fi
+if wants qwen; then
+  install_npm_global "@qwen-code/qwen-code"
+fi
+if wants kimi; then
+  install_kimi
+fi
+if wants minimax; then
+  install_npm_global "@minimax-ai/code"
 fi

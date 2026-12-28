@@ -37,9 +37,10 @@ const (
 
 // Error codes used by the ACP layer.
 const (
-	CodeInvalidParams   = -32602
-	CodeMethodNotFound  = -32601
-	CodeSessionNotFound = -32001
+	CodeInvalidParams        = -32602
+	CodeMethodNotFound       = -32601
+	CodeSessionNotFound      = -32001
+	CodeAuthenticationFailed = -32000
 )
 
 // ClientOptions configures the ACP client.
@@ -703,6 +704,16 @@ func (c *Client) SessionUpdates(ctx context.Context, sessionID, cursor string, l
 		return HistoryPage{}, err
 	}
 	return page, nil
+}
+
+// IsAuthenticationRequired reports whether err is an ACP authentication-required rejection.
+func IsAuthenticationRequired(err error) bool {
+	var rpcErr *jsonrpc.RPCError
+	if !errors.As(err, &rpcErr) {
+		return false
+	}
+	return rpcErr.Code == CodeAuthenticationFailed &&
+		strings.Contains(strings.ToLower(rpcErr.Message), "authentication required")
 }
 
 // IsSessionNotFound reports whether err is an ACP session-not-found error.
