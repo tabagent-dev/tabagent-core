@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `core.ErrSessionArchived` sentinel error for distinguishing archived-session rejections from generic runtime failures while preserving the underlying `*jsonrpc.RPCError` cause chain.
+- ACP transport decoding for `configOptions` returned by `session/new` and `session/load`, together with `session/set_config_option` and `session/set_mode` client methods.
+- Pi RPC `abort_retry` client command and auto-retry lifecycle event fields (`willRetry`, `auto_retry_start`, `auto_retry_end`).
+
+### Changed
+- `driver/qwen` seeds unset session model and reasoning effort defaults from native ACP `configOptions` and applies changed values via `session/set_config_option` before starting a prompt turn, returning native rejections without emitting `EventTurnStarted` or mutating confirmed session settings.
+
+### Fixed
+- `driver/codex` classifies archived-session JSON-RPC `-32600` rejections (excluding `thread/unarchive`) as `core.KindNativeRejection` joined with `core.ErrSessionArchived` while keeping `-32603` internal failures classified as `core.KindNativeFailure` and preserving authentication and session-not-found precedence.
+- `driver/pi` aborts active auto-retry loops before sending `abort` on `CancelTurn`, clears transient recoverable error markers when subsequent steps continue in history conversion, and preserves active or retrying turn state during `ReadHistory`.
+
+## [0.2.0] - 2026-12-29
+
+### Added
 - Three new independent ACP driver packages (`driver/qwen`, `driver/kimi`, and `driver/minimax`) implementing `core.Driver`, `port.SessionCatalog`, `port.HistoryReader`, and `port.ModelAndSettings` with full `conformance`, settings passthrough, and authentication-required test suites.
 - `core.KindAuthRequired` (`"auth_required"`) error kind and `core.ErrAuthenticationRequired` sentinel, with ACP authentication-required classification preserving underlying `*jsonrpc.RPCError` cause chains across start, session creation, prompt streaming, and settings updates.
 - Reference CLI (`cmd/tabagent-core`), `tools/liveverify`, and ephemeral Docker isolated verification harness (`scripts/docker-verify/`) extended to all 10 drivers, upgrading the Docker Node.js runtime base to `node:22-bookworm-slim` for Node.js >= 22 CLI prerequisites.
