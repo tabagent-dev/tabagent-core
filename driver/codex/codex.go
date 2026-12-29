@@ -298,7 +298,7 @@ func (d *Driver) CreateSession(ctx context.Context, req core.CreateSessionReques
 	}
 	threadID, err := client.ThreadStart(ctx, req.WorkDir, req.Model, req.Options)
 	if err != nil {
-		return core.Session{}, driverutil.OperationError(driverName, "CreateSession", core.KindNativeFailure, err)
+		return core.Session{}, classifyCodexRPCError("CreateSession", codexrpc.MethodThreadStart, err)
 	}
 	if threadID == "" {
 		return core.Session{}, driverutil.OperationError(driverName, "CreateSession", core.KindInternal, errors.New("empty thread id"))
@@ -327,10 +327,7 @@ func (d *Driver) ResumeSession(ctx context.Context, req core.ResumeSessionReques
 	}
 	threadID, err := client.ThreadResume(ctx, req.SessionID, req.WorkDir)
 	if err != nil {
-		if isSessionNotFound(err) {
-			return core.Session{}, driverutil.NotFoundError(driverName, "ResumeSession", core.ErrSessionNotFound, err)
-		}
-		return core.Session{}, driverutil.OperationError(driverName, "ResumeSession", core.KindNativeFailure, err)
+		return core.Session{}, classifyCodexRPCError("ResumeSession", codexrpc.MethodThreadResume, err)
 	}
 	if threadID == "" {
 		threadID = req.SessionID
@@ -372,7 +369,7 @@ func (d *Driver) Send(ctx context.Context, req core.SendRequest) (core.Stream, e
 		d.mu.Lock()
 		d.pendingStarts--
 		d.mu.Unlock()
-		return nil, driverutil.OperationError(driverName, "Send", core.KindNativeFailure, err)
+		return nil, classifyCodexRPCError("Send", codexrpc.MethodTurnStart, err)
 	}
 
 	if nativeTurnID == "" {

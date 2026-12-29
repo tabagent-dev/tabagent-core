@@ -140,6 +140,13 @@ type Event struct {
 	Result                json.RawMessage        `json:"result,omitempty"`
 	IsError               bool                   `json:"isError,omitempty"`
 	Aborted               bool                   `json:"aborted,omitempty"`
+	WillRetry             bool                   `json:"willRetry,omitempty"`
+	Attempt               int                    `json:"attempt,omitempty"`
+	MaxAttempts           int                    `json:"maxAttempts,omitempty"`
+	DelayMS               int                    `json:"delayMs,omitempty"`
+	ErrorMessage          string                 `json:"errorMessage,omitempty"`
+	Success               bool                   `json:"success,omitempty"`
+	FinalError            string                 `json:"finalError,omitempty"`
 	Error                 string                 `json:"error,omitempty"`
 	Reason                string                 `json:"reason,omitempty"`
 }
@@ -613,6 +620,12 @@ func (c *Client) Prompt(ctx context.Context, message string, onSent func()) (Pro
 // Abort aborts the active operation and waits for Pi to become idle.
 func (c *Client) Abort(ctx context.Context) error {
 	_, err := c.call(ctx, "abort", map[string]any{}, nil)
+	return err
+}
+
+// AbortRetry cancels an active auto-retry backoff or retry attempt.
+func (c *Client) AbortRetry(ctx context.Context) error {
+	_, err := c.call(ctx, "abort_retry", map[string]any{}, nil)
 	return err
 }
 

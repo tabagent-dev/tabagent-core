@@ -541,7 +541,11 @@ func (d *Driver) CancelTurn(ctx context.Context, sessionID, turnID string) error
 		d.mu.Unlock()
 		return core.WrapError(core.ErrTurnNotActive, core.KindNativeRejection, driverName, "CancelTurn")
 	}
+	retrying := target.isRetrying()
 	d.mu.Unlock()
+	if retrying {
+		_ = client.AbortRetry(ctx)
+	}
 	if err := client.Abort(ctx); err != nil {
 		return driverutil.OperationError(driverName, "CancelTurn", core.KindUnavailable, err)
 	}

@@ -30,31 +30,35 @@ type Config struct {
 	MaxStderrBytes       int
 	Features             []core.Feature
 	RuntimePrerequisites []string
+	// ExplicitSessionConfig enables per-session configOptions seeding and
+	// explicit session/set_config_option application before prompts.
+	ExplicitSessionConfig bool
 }
 
 // Driver implements core.Driver and the optional ports for an ACP runtime.
 type Driver struct {
 	cfg Config
 
-	startMu      sync.Mutex
-	mu           sync.Mutex
-	started      bool
-	closed       bool
-	proc         *process.ManagedProcess
-	tr           *jsonrpc.Transport
-	client       *acp.Client
-	sessions     map[string]core.Session
-	active       map[string]*turn
-	bySession    map[string]*turn
-	models       []acp.ModelDescriptor
-	currentModel string
-	settings     map[string]map[string]any
-	nextTurn     int64
-	opCtx        context.Context
-	opCancel     context.CancelFunc
-	terminalErr  error
-	replayUpdate func(acp.Update)
-	turnWG       sync.WaitGroup
+	startMu       sync.Mutex
+	mu            sync.Mutex
+	started       bool
+	closed        bool
+	proc          *process.ManagedProcess
+	tr            *jsonrpc.Transport
+	client        *acp.Client
+	sessions      map[string]core.Session
+	active        map[string]*turn
+	bySession     map[string]*turn
+	models        []acp.ModelDescriptor
+	currentModel  string
+	settings      map[string]map[string]any
+	sessionConfig map[string]sessionConfigState
+	nextTurn      int64
+	opCtx         context.Context
+	opCancel      context.CancelFunc
+	terminalErr   error
+	replayUpdate  func(acp.Update)
+	turnWG        sync.WaitGroup
 }
 
 // New creates an ACP driver for the supplied configuration.
@@ -66,11 +70,12 @@ func New(cfg Config) *Driver {
 		cfg.Version = "0.1.0"
 	}
 	return &Driver{
-		cfg:       cfg,
-		sessions:  make(map[string]core.Session),
-		active:    make(map[string]*turn),
-		bySession: make(map[string]*turn),
-		settings:  make(map[string]map[string]any),
+		cfg:           cfg,
+		sessions:      make(map[string]core.Session),
+		active:        make(map[string]*turn),
+		bySession:     make(map[string]*turn),
+		settings:      make(map[string]map[string]any),
+		sessionConfig: make(map[string]sessionConfigState),
 	}
 }
 
@@ -335,6 +340,7 @@ func (d *Driver) CreateSession(ctx context.Context, req core.CreateSessionReques
 		return core.Session{}, driverutil.OperationError(d.cfg.Name, "CreateSession", core.KindInternal, errors.New("empty acp session id"))
 	}
 	d.recordSessionCache(result)
+	d.seedSessionConfig(result.SessionID, result.ConfigOptions)
 	model := req.Model
 	if model == "" {
 		model = optionString(options, "model")
@@ -417,6 +423,7 @@ func (d *Driver) ResumeSession(ctx context.Context, req core.ResumeSessionReques
 	if sessionID == "" {
 		sessionID = req.SessionID
 	}
+	d.seedSessionConfig(sessionID, result.ConfigOptions)
 	d.mu.Lock()
 	session, ok := d.sessions[sessionID]
 	if !ok {
@@ -441,23 +448,18 @@ func (d *Driver) ResumeSession(ctx context.Context, req core.ResumeSessionReques
 
 // Send starts an asynchronous ACP prompt and returns its event stream.
 func (d *Driver) Send(ctx context.Context, req core.SendRequest) (core.Stream, error) {
-	d.mu.Lock()
-	if err := driverutil.StateError(d.cfg.Name, "Send", d.started, d.closed); err != nil {
-		d.mu.Unlock()
+	client, err := d.sendPrecheck(req)
+	if err != nil {
 		return nil, err
 	}
-	if d.terminalErr != nil {
-		terminalErr := d.terminalErr
-		d.mu.Unlock()
-		return nil, terminalErr
+	options := d.promptOptions(req)
+	if err := d.applySendSessionConfig(ctx, client, req, options); err != nil {
+		return nil, err
 	}
-	if _, ok := d.sessions[req.SessionID]; !ok {
+	d.mu.Lock()
+	if err := d.sendLockedError(req); err != nil {
 		d.mu.Unlock()
-		return nil, driverutil.NotFoundError(d.cfg.Name, "Send", core.ErrSessionNotFound, nil)
-	}
-	if _, busy := d.bySession[req.SessionID]; busy {
-		d.mu.Unlock()
-		return nil, core.WrapError(core.ErrSessionBusy, core.KindNativeRejection, d.cfg.Name, "Send")
+		return nil, err
 	}
 	d.nextTurn++
 	turnID := fmt.Sprintf("turn-%d", d.nextTurn)
@@ -466,10 +468,9 @@ func (d *Driver) Send(ctx context.Context, req core.SendRequest) (core.Stream, e
 	d.bySession[req.SessionID] = target
 	d.turnWG.Add(1)
 	opCtx := d.opCtx
-	client := d.client
+	client = d.client
 	d.mu.Unlock()
 
-	options := d.promptOptions(req)
 	target.emitEvent(core.EventTurnStarted, nil)
 	ready := make(chan struct{})
 	var readyOnce sync.Once
@@ -477,6 +478,31 @@ func (d *Driver) Send(ctx context.Context, req core.SendRequest) (core.Stream, e
 	go d.runPrompt(client, target, opCtx, req.Prompt, options, signalReady)
 	<-ready
 	return &acpStream{driver: d, turn: target}, nil
+}
+
+func (d *Driver) sendPrecheck(req core.SendRequest) (*acp.Client, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := d.sendLockedError(req); err != nil {
+		return nil, err
+	}
+	return d.client, nil
+}
+
+func (d *Driver) sendLockedError(req core.SendRequest) error {
+	if err := driverutil.StateError(d.cfg.Name, "Send", d.started, d.closed); err != nil {
+		return err
+	}
+	if d.terminalErr != nil {
+		return d.terminalErr
+	}
+	if _, ok := d.sessions[req.SessionID]; !ok {
+		return driverutil.NotFoundError(d.cfg.Name, "Send", core.ErrSessionNotFound, nil)
+	}
+	if _, busy := d.bySession[req.SessionID]; busy {
+		return core.WrapError(core.ErrSessionBusy, core.KindNativeRejection, d.cfg.Name, "Send")
+	}
+	return nil
 }
 
 func (d *Driver) promptOptions(req core.SendRequest) map[string]any {

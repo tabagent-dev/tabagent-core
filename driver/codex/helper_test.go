@@ -142,6 +142,10 @@ func (s *codexStub) respondError(id json.RawMessage, code int, message string) {
 	s.writeMessage(stubErrorResponse{JSONRPC: "2.0", ID: id, Error: stubRPCError{Code: code, Message: message}})
 }
 
+func (s *codexStub) respondArchived(id json.RawMessage, threadID string) {
+	s.respondError(id, -32600, "session "+threadID+" is archived. Run `codex unarchive "+threadID+"` to unarchive it first.")
+}
+
 func (s *codexStub) notify(method string, params any) {
 	s.writeMessage(stubNotification{JSONRPC: "2.0", Method: method, Params: params})
 }
@@ -283,6 +287,10 @@ func (s *codexStub) handleThreadResume(msg stubMessage) {
 		s.respondError(msg.ID, -32001, "session not found")
 		return
 	}
+	if session.Archived {
+		s.respondArchived(msg.ID, session.ID)
+		return
+	}
 	if cwd := stringField(params, "cwd"); cwd != "" {
 		session.WorkDir = cwd
 	}
@@ -305,8 +313,13 @@ func promptFromTurnStart(raw json.RawMessage) (string, string) {
 
 func (s *codexStub) handleTurnStart(msg stubMessage) {
 	threadID, prompt := promptFromTurnStart(msg.Params)
-	if _, ok := s.sessions[threadID]; !ok {
+	session, ok := s.sessions[threadID]
+	if !ok {
 		s.respondError(msg.ID, -32001, "session not found")
+		return
+	}
+	if session.Archived {
+		s.respondArchived(msg.ID, session.ID)
 		return
 	}
 	s.nextID++
@@ -530,6 +543,10 @@ func (s *codexStub) handleThreadNameSet(msg stubMessage) {
 		s.respondError(msg.ID, -32001, "session not found")
 		return
 	}
+	if session.Archived {
+		s.respondArchived(msg.ID, session.ID)
+		return
+	}
 	session.Title = stringField(params, "title")
 	session.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	s.respond(msg.ID, map[string]any{})
@@ -541,6 +558,10 @@ func (s *codexStub) handleThreadArchive(msg stubMessage) {
 	session, ok := s.sessions[threadID]
 	if !ok {
 		s.respondError(msg.ID, -32001, "session not found")
+		return
+	}
+	if msg.Method == "thread/unarchive" && os.Getenv("GO_WANT_CODEX_STUB_UNARCHIVE_ARCHIVED_ERROR") == "1" {
+		s.respondArchived(msg.ID, session.ID)
 		return
 	}
 	session.Archived = msg.Method == "thread/archive"

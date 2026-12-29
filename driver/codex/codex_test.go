@@ -101,6 +101,9 @@ func checkCodexCatalog(t *testing.T, ctx context.Context, drv *Driver, sessionID
 	if err != nil || len(all.Sessions) != 1 || !all.Sessions[0].Archived {
 		t.Fatalf("archived session missing: %+v err=%v", all.Sessions, err)
 	}
+	if err := drv.SetSessionArchived(ctx, sessionID, false); err != nil {
+		t.Fatalf("unarchive: %v", err)
+	}
 }
 
 func checkCodexHistory(t *testing.T, ctx context.Context, drv *Driver, sessionID string) {
