@@ -1,5 +1,5 @@
 FROM golang:1.24-bookworm AS go
-FROM node:20-bookworm-slim AS node
+FROM node:22-bookworm-slim AS node
 
 FROM debian:bookworm-slim
 

@@ -9,8 +9,11 @@ import (
 	"github.com/tabagent-dev/tabagent-core/driver/codex"
 	"github.com/tabagent-dev/tabagent-core/driver/cursor"
 	"github.com/tabagent-dev/tabagent-core/driver/grok"
+	"github.com/tabagent-dev/tabagent-core/driver/kimi"
+	"github.com/tabagent-dev/tabagent-core/driver/minimax"
 	"github.com/tabagent-dev/tabagent-core/driver/opencode"
 	"github.com/tabagent-dev/tabagent-core/driver/pi"
+	"github.com/tabagent-dev/tabagent-core/driver/qwen"
 )
 
 type commonOptions struct {
@@ -79,6 +82,27 @@ func registeredDrivers() []driverDefinition {
 					CLIBinary: opts.Binary,
 					WorkDir:   opts.WorkDir,
 				})
+			},
+		},
+		{
+			Name:      "qwen",
+			Transport: "ACP (stdio)",
+			New: func(opts commonOptions) core.Driver {
+				return qwen.New(qwen.Config{Binary: opts.Binary, WorkDir: opts.WorkDir})
+			},
+		},
+		{
+			Name:      "kimi",
+			Transport: "ACP (stdio)",
+			New: func(opts commonOptions) core.Driver {
+				return kimi.New(kimi.Config{Binary: opts.Binary, WorkDir: opts.WorkDir})
+			},
+		},
+		{
+			Name:      "minimax",
+			Transport: "ACP (stdio)",
+			New: func(opts commonOptions) core.Driver {
+				return minimax.New(minimax.Config{Binary: opts.Binary, WorkDir: opts.WorkDir})
 			},
 		},
 	}

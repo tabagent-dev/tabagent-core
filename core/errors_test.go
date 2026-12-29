@@ -110,3 +110,17 @@ func TestErrorNilReceiverSafety(t *testing.T) {
 		t.Fatal("expected non-empty GoString")
 	}
 }
+
+func TestAuthenticationRequiredKind(t *testing.T) {
+	sentinel := ErrAuthenticationRequired
+	err := WrapError(sentinel, KindAuthRequired, "demo", "Start")
+	if !errors.Is(err, KindAuthRequired) {
+		t.Fatal("expected KindAuthRequired match")
+	}
+	if !errors.Is(err, ErrAuthenticationRequired) {
+		t.Fatal("expected ErrAuthenticationRequired in cause chain")
+	}
+	if errors.Is(err, KindNativeRejection) {
+		t.Fatal("unexpected KindNativeRejection match")
+	}
+}

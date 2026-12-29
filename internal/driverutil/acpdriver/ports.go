@@ -88,7 +88,7 @@ func (d *Driver) ListSessions(ctx context.Context, req port.ListSessionsRequest)
 	client := d.currentClient()
 	result, err := client.ListSessions(ctx, req.Cursor, req.Limit)
 	if err != nil {
-		return port.SessionPage{}, driverutil.OperationError(d.cfg.Name, "ListSessions", core.KindNativeFailure, err)
+		return port.SessionPage{}, driverutil.ACPError(d.cfg.Name, "ListSessions", err)
 	}
 	sessions := make([]port.SessionSummary, 0, len(result.Sessions))
 	for _, item := range result.Sessions {
@@ -140,14 +140,25 @@ func (d *Driver) ReadHistory(ctx context.Context, req port.HistoryRequest) (port
 		if acp.IsSessionNotFound(err) {
 			return port.HistoryPage{}, driverutil.NotFoundError(d.cfg.Name, "ReadHistory", core.ErrSessionNotFound, err)
 		}
-		return port.HistoryPage{}, driverutil.OperationError(d.cfg.Name, "ReadHistory", core.KindNativeFailure, err)
+		return port.HistoryPage{}, driverutil.ACPError(d.cfg.Name, "ReadHistory", err)
 	}
-	loaded, updates, loadErr := d.loadSessionReplay(ctx, client, req.SessionID)
+	sessionWorkDir := d.cachedSessionWorkDir(req.SessionID)
+	if sessionWorkDir == "" {
+		if listed, listErr := client.ListSessions(ctx, "", 100); listErr == nil {
+			for _, item := range listed.Sessions {
+				if item.SessionID == req.SessionID {
+					sessionWorkDir = item.Cwd
+					break
+				}
+			}
+		}
+	}
+	loaded, updates, loadErr := d.loadSessionReplay(ctx, client, req.SessionID, sessionWorkDir)
 	if loadErr != nil {
 		if acp.IsSessionNotFound(loadErr) {
 			return port.HistoryPage{}, driverutil.NotFoundError(d.cfg.Name, "ReadHistory", core.ErrSessionNotFound, loadErr)
 		}
-		return port.HistoryPage{}, driverutil.OperationError(d.cfg.Name, "ReadHistory", core.KindNativeFailure, loadErr)
+		return port.HistoryPage{}, driverutil.ACPError(d.cfg.Name, "ReadHistory", loadErr)
 	}
 	if len(loaded.Turns) > 0 {
 		return mapHistoryPage(acp.HistoryPage{Turns: loaded.Turns}, req.SessionID), nil
@@ -155,7 +166,13 @@ func (d *Driver) ReadHistory(ctx context.Context, req port.HistoryRequest) (port
 	return port.HistoryPage{Turns: turnsFromReplayUpdates(updates, req.SessionID)}, nil
 }
 
-func (d *Driver) loadSessionReplay(ctx context.Context, client *acp.Client, sessionID string) (acp.SessionResult, []acp.Update, error) {
+func (d *Driver) cachedSessionWorkDir(sessionID string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.sessions[sessionID].WorkDir
+}
+
+func (d *Driver) loadSessionReplay(ctx context.Context, client *acp.Client, sessionID, workDir string) (acp.SessionResult, []acp.Update, error) {
 	updatesCh := make(chan acp.Update, 1024)
 	d.mu.Lock()
 	d.replayUpdate = func(update acp.Update) {
@@ -170,7 +187,7 @@ func (d *Driver) loadSessionReplay(ctx context.Context, client *acp.Client, sess
 		d.replayUpdate = nil
 		d.mu.Unlock()
 	}()
-	loaded, loadErr := client.LoadSession(ctx, sessionID, "")
+	loaded, loadErr := client.LoadSession(ctx, sessionID, workDir)
 	if loadErr != nil {
 		return acp.SessionResult{}, nil, loadErr
 	}

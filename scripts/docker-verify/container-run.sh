@@ -7,6 +7,7 @@ export HOME=/run/creds/home
 CREDS_HOME="$HOME"
 mkdir -p /run/creds/home /run/creds/codex /run/creds/opencode /run/creds/xdg/opencode \
   /run/creds/grok /run/creds/cursor /run/creds/antigravity /run/creds/pi /run/creds/claude \
+  /run/creds/qwen /run/creds/kimi /run/creds/minimax \
   /tmp/reports /tmp/work
 chmod 700 /run/creds /run/creds/home
 
@@ -25,6 +26,95 @@ read_secret_file() {
   if [ -s "$file" ]; then
     head -n 1 "$file" | tr -d '\r\n'
   fi
+}
+
+SESSION_PROXY_PID=""
+SESSION_PROXY_PORT=""
+
+cleanup_session_proxy() {
+  if [ -n "$SESSION_PROXY_PID" ]; then
+    kill "$SESSION_PROXY_PID" 2>/dev/null || true
+    wait "$SESSION_PROXY_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup_session_proxy EXIT
+
+# Verification-only loopback injector for CLIs that cannot add the
+# x-opencode-session request header through their native config.
+start_session_header_proxy() {
+  local upstream="$1"
+  local script="/run/creds/session-header-proxy.mjs"
+  local port_file="/run/creds/session-header-proxy.port"
+  if [ -n "$SESSION_PROXY_PID" ]; then
+    return 0
+  fi
+  rm -f "$port_file"
+  cat > "$script" <<'NODE'
+import http from "node:http";
+import https from "node:https";
+import crypto from "node:crypto";
+import { writeFileSync } from "node:fs";
+
+const [portFile, upstreamRaw] = process.argv.slice(2);
+const upstream = new URL(upstreamRaw);
+const basePath = upstream.pathname.replace(/\/$/, "");
+
+function sessionKey(body) {
+  try {
+    const parsed = JSON.parse(body.toString("utf8"));
+    if (parsed && typeof parsed.prompt_cache_key === "string" && parsed.prompt_cache_key.trim() !== "") {
+      return parsed.prompt_cache_key.trim();
+    }
+  } catch {}
+  return crypto.randomUUID();
+}
+
+const server = http.createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (chunk) => chunks.push(chunk));
+  req.on("end", () => {
+    const body = Buffer.concat(chunks);
+    const target = new URL(upstream.toString());
+    const queryIndex = req.url.indexOf("?");
+    target.pathname = basePath + (queryIndex === -1 ? req.url : req.url.slice(0, queryIndex));
+    target.search = queryIndex === -1 ? "" : req.url.slice(queryIndex);
+    const headers = { ...req.headers };
+    delete headers.host;
+    headers["content-length"] = String(body.length);
+    if (!headers["x-opencode-session"]) {
+      headers["x-opencode-session"] = sessionKey(body);
+    }
+    const transport = target.protocol === "https:" ? https : http;
+    const upstreamReq = transport.request(target, { method: req.method, headers }, (upstreamRes) => {
+      res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+      upstreamRes.pipe(res);
+    });
+    upstreamReq.on("error", () => {
+      res.writeHead(502, { "content-type": "text/plain" });
+      res.end("upstream request failed");
+    });
+    upstreamReq.end(body);
+  });
+});
+
+server.listen(0, "127.0.0.1", () => {
+  writeFileSync(portFile, String(server.address().port), { mode: 0o600 });
+});
+process.on("SIGTERM", () => server.close(() => process.exit(0)));
+NODE
+  chmod 600 "$script"
+  node "$script" "$port_file" "$upstream" &
+  SESSION_PROXY_PID=$!
+  local attempt
+  for attempt in $(seq 1 100); do
+    if [ -s "$port_file" ]; then
+      SESSION_PROXY_PORT="$(cat "$port_file")"
+      return 0
+    fi
+    sleep 0.05
+  done
+  echo "failed to start verification session header proxy" >&2
+  return 1
 }
 
 for pair in ${CRED_FILES:-}; do
@@ -53,6 +143,11 @@ opencode_model="${MODEL:-opencode-go/deepseek-v4.1-flash}"
 pi_model="${MODEL:-opencode-go/deepseek-v4.1-flash}"
 pi_effort="${EFFORT:-high}"
 claude_effort="${EFFORT:-medium}"
+qwen_model="${MODEL:-qwen3.8-flash}"
+kimi_model="${MODEL:-kimi-k3.2-flash}"
+minimax_model="${MODEL:-custom_provider:opencode-go/minimax-m3.1-flash}"
+minimax_effort="${EFFORT:-medium}"
+minimax_model_short="${minimax_model#custom_provider:opencode-go/}"
 
 case "$DRIVER" in
   codex)
@@ -149,6 +244,110 @@ EOF
     fi
     export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
     export AGY_UNIFIED_LOGINS=1
+    ;;
+  qwen)
+    mkdir -p "$CREDS_HOME/.qwen"
+    chmod 700 "$CREDS_HOME/.qwen"
+    if [ ! -f "$CREDS_HOME/.qwen/settings.json" ]; then
+      cat > "$CREDS_HOME/.qwen/settings.json" <<EOF
+{
+  "security": {"auth": {"selectedType": "openai"}},
+  "model": {"name": "$qwen_model"},
+  "outboundCorrelation": {"allowDynamicHeaderValues": true},
+  "modelProviders": {
+    "openai": [
+      {
+        "id": "$qwen_model",
+        "name": "Qwen 3.8 Flash",
+        "baseUrl": "https://opencode.ai/inference/go/openai/v1",
+        "envKey": "OPENAI_API_KEY",
+        "generationConfig": {
+          "customHeaders": {
+            "x-opencode-session": "\${session_id}"
+          }
+        }
+      }
+    ]
+  }
+}
+EOF
+      chmod 600 "$CREDS_HOME/.qwen/settings.json"
+    fi
+    if [ -s /run/creds/opencode_go_api_key.txt ]; then
+      export OPENAI_API_KEY="$(read_secret_file /run/creds/opencode_go_api_key.txt)"
+    fi
+    export OPENAI_BASE_URL="https://opencode.ai/inference/go/openai/v1"
+    export OPENAI_MODEL="$qwen_model"
+    export QWEN_DISABLE_AUTOMATIC_MEMORY=1
+    ;;
+  kimi)
+    mkdir -p "$CREDS_HOME/.kimi-code"
+    chmod 700 "$CREDS_HOME/.kimi-code"
+    if [ ! -f "$CREDS_HOME/.kimi-code/config.toml" ] && [ -s /run/creds/opencode_go_api_key.txt ]; then
+      start_session_header_proxy "https://opencode.ai/inference/go/openai/v1"
+      kimi_key="$(read_secret_file /run/creds/opencode_go_api_key.txt)"
+      cat > "$CREDS_HOME/.kimi-code/config.toml" <<EOF
+default_model = "$kimi_model"
+
+[providers.opencode_go]
+type = "openai"
+base_url = "http://127.0.0.1:${SESSION_PROXY_PORT}"
+api_key = "$kimi_key"
+
+[models."$kimi_model"]
+provider = "opencode_go"
+protocol = "openai"
+model = "$kimi_model"
+max_context_size = 262144
+capabilities = ["thinking", "image_in", "tool_use"]
+support_efforts = ["low", "high", "max"]
+off_effort = "none"
+EOF
+      chmod 600 "$CREDS_HOME/.kimi-code/config.toml"
+      unset kimi_key
+    fi
+    ;;
+  minimax)
+    mkdir -p "$CREDS_HOME/.minimax"
+    chmod 700 "$CREDS_HOME/.minimax"
+    if [ ! -f "$CREDS_HOME/.minimax/config.yaml" ] && [ -s /run/creds/opencode_go_api_key.txt ]; then
+      minimax_key="$(read_secret_file /run/creds/opencode_go_api_key.txt)"
+      cat > "$CREDS_HOME/.minimax/config.yaml" <<EOF
+defaultModel: "$minimax_model"
+offline: true
+dataContribution:
+  enabled: false
+custom_provider:
+  opencode-go:
+    name: "OpenCode Go"
+    api: "openai-completions"
+    options:
+      baseURL: "https://opencode.ai/inference/go/openai/v1"
+      apiKey: "$minimax_key"
+    models:
+      $minimax_model_short:
+        name: "$minimax_model_short"
+        limit:
+          context: 1000000
+          output: 512000
+        modalities:
+          input:
+            - text
+            - image
+        thinking:
+          effortOptions:
+            - none
+            - low
+            - medium
+            - high
+            - xhigh
+          defaultEffort: "$minimax_effort"
+EOF
+      chmod 600 "$CREDS_HOME/.minimax/config.yaml"
+      unset minimax_key
+    fi
+    export MCODE_OFFLINE=1
+    export MCODE_DISABLE_TELEMETRY=1
     ;;
 esac
 

@@ -26,7 +26,8 @@
 +-----------------------------------------------------------------------+
 |  Independent Driver Packages (import only what you need)              |
 |  driver/codex  driver/opencode  driver/claude  driver/grok            |
-|  driver/antigravity  driver/cursor  driver/pi                         |
+|  driver/antigravity  driver/cursor  driver/pi  driver/qwen            |
+|  driver/kimi  driver/minimax                                          |
 +-------------------+-------------------------------+-------------------+
                     |                               |
                     v                               v
@@ -41,9 +42,9 @@
 
 ## ドライバー対応マトリクス
 
-全 7 ドライバーは v0.1 の段階的 PR（基盤とガードレール → 初期プロトコル群 → 全 7 ドライバーと検証）で提供されます。すべてのドライバーはマージ前に `conformance` 契約テストスイートを通過する必要があります。
+全 10 種の独立ドライバーはマージ前に公開 `conformance` 契約テストスイートで検証されます。
 
-| ドライバー | トランスポート方式 | コア API | 一覧と履歴 | モデルと設定 | 実行前提 | v0.1 予定 |
+| ドライバー | トランスポート方式 | コア API | 一覧と履歴 | モデルと設定 | 実行前提 | ステータス |
 | --- | --- | --- | --- | --- | --- | --- |
 | `codex` | JSON-RPC (`app-server`) | 完全対応 | 対応 | 対応 | 純 Go + Codex CLI | 利用可能 |
 | `opencode` | HTTP REST + SSE (`serve`) | 完全対応 | 対応 | 対応 | 純 Go + OpenCode 2.x CLI | 利用可能 |
@@ -52,6 +53,9 @@
 | `antigravity` | ACP + ヘッドレス CLI | 完全対応 | 対応 | 対応 | 純 Go + Antigravity CLI | 利用可能 |
 | `pi` | ネイティブ stdio RPC | 完全対応 | 対応 | 対応 | 純 Go + Pi CLI | 利用可能 |
 | `claude` | 隔離 SDK ブリッジ | 完全対応 | 対応 | 対応 | Node.js >= 18.14.0 + Claude Agent SDK | 利用可能 |
+| `qwen` | ACP (`qwen --acp`) | 完全対応 | 対応 | 対応 | 純 Go + Qwen Code CLI (Node.js >= 22.0.0) | 利用可能 |
+| `kimi` | ACP (`kimi acp`) | 完全対応 | 対応 | 対応 | 純 Go + Kimi Code CLI v2 | 利用可能 |
+| `minimax` | ACP (`mcode acp --no-ptc`) | 完全対応 | 対応 | 対応 | 純 Go + MiniMax Code CLI (Node.js >= 22.19) | 利用可能 |
 
 ネイティブランタイムが未対応のオプション機能は、暗黙にダウングレードしたり終了状態を偽装したりせず、必ず `core.ErrUnsupported` をラップした構造化エラーを返します。詳細は英語の [ADR-0002](docs/adr/0002-error-contract-and-capability-declarations.md) を参照してください。
 

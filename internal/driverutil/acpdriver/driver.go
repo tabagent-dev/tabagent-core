@@ -77,6 +77,15 @@ func New(cfg Config) *Driver {
 // Name returns the configured driver name.
 func (d *Driver) Name() string { return d.cfg.Name }
 
+func (d *Driver) supportsFeature(feature core.Feature) bool {
+	for _, declared := range d.cfg.Features {
+		if declared == feature {
+			return true
+		}
+	}
+	return false
+}
+
 // Declaration returns the configured capability declaration.
 func (d *Driver) Declaration() core.CapabilityDeclaration {
 	return core.CapabilityDeclaration{
@@ -201,6 +210,9 @@ func (d *Driver) startFailure(tr *jsonrpc.Transport, proc *process.ManagedProces
 	if closed {
 		return core.WrapError(core.ErrDriverClosed, core.KindUnavailable, d.cfg.Name, "Start")
 	}
+	if acp.IsAuthenticationRequired(cause) {
+		return driverutil.AuthenticationRequiredError(d.cfg.Name, "Start", cause)
+	}
 	return driverutil.TerminalError(d.cfg.Name, "Start", cause)
 }
 
@@ -317,7 +329,7 @@ func (d *Driver) CreateSession(ctx context.Context, req core.CreateSessionReques
 	client := d.currentClient()
 	result, err := client.NewSessionWithOptions(ctx, req.WorkDir, options)
 	if err != nil {
-		return core.Session{}, driverutil.OperationError(d.cfg.Name, "CreateSession", core.KindNativeFailure, err)
+		return core.Session{}, driverutil.ACPError(d.cfg.Name, "CreateSession", err)
 	}
 	if result.SessionID == "" {
 		return core.Session{}, driverutil.OperationError(d.cfg.Name, "CreateSession", core.KindInternal, errors.New("empty acp session id"))
@@ -398,7 +410,7 @@ func (d *Driver) ResumeSession(ctx context.Context, req core.ResumeSessionReques
 		if acp.IsSessionNotFound(err) {
 			return core.Session{}, driverutil.NotFoundError(d.cfg.Name, "ResumeSession", core.ErrSessionNotFound, err)
 		}
-		return core.Session{}, driverutil.OperationError(d.cfg.Name, "ResumeSession", core.KindNativeFailure, err)
+		return core.Session{}, driverutil.ACPError(d.cfg.Name, "ResumeSession", err)
 	}
 	d.recordSessionCache(result)
 	sessionID := result.SessionID
@@ -557,6 +569,9 @@ func (d *Driver) retryCancel(ctx context.Context, client *acp.Client, sessionID,
 func (d *Driver) AnswerApproval(ctx context.Context, ans core.ApprovalAnswer) error {
 	if err := d.stateError("AnswerApproval"); err != nil {
 		return err
+	}
+	if ans.Decision == core.ApprovalAlways && !d.supportsFeature(core.FeatureApprovalAlways) {
+		return core.Unsupported(d.cfg.Name, "AnswerApproval")
 	}
 	return d.currentClient().ResolvePermission(ans.RequestID, ans.Decision)
 }

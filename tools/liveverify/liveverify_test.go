@@ -434,6 +434,18 @@ func TestReportFilesAndSanitization(t *testing.T) {
 	}
 }
 
+func TestBuildDriverIncludesACPCapabilities(t *testing.T) {
+	for _, name := range []string{"qwen", "kimi", "minimax"} {
+		drv, err := buildDriver(Options{Driver: name})
+		if err != nil {
+			t.Fatalf("buildDriver(%s): %v", name, err)
+		}
+		if drv.Name() != name {
+			t.Fatalf("buildDriver(%s).Name() = %q", name, drv.Name())
+		}
+	}
+}
+
 func TestCLIValidation(t *testing.T) {
 	var stdout, stderr strings.Builder
 	if code := runCLI(nil, &stdout, &stderr); code != 2 {

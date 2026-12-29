@@ -162,6 +162,9 @@ func (d *Driver) runPrompt(client *acp.Client, target *turn, ctx context.Context
 }
 
 func promptError(driver string, err error) error {
+	if acp.IsAuthenticationRequired(err) {
+		return driverutil.AuthenticationRequiredError(driver, "stream.Next", err)
+	}
 	var rpcErr *jsonrpc.RPCError
 	if errors.As(err, &rpcErr) {
 		return driverutil.OperationError(driver, "stream.Next", core.KindNativeFailure, err)
@@ -306,6 +309,16 @@ func (d *Driver) onPermission(request acp.PermissionRequest) {
 	if target == nil {
 		return
 	}
+	options := request.Decisions()
+	if !d.supportsFeature(core.FeatureApprovalAlways) {
+		filtered := options[:0]
+		for _, option := range options {
+			if option != core.ApprovalAlways {
+				filtered = append(filtered, option)
+			}
+		}
+		options = filtered
+	}
 	approval := &core.ApprovalRequest{
 		ID:        request.ID,
 		SessionID: target.sessionID,
@@ -313,7 +326,7 @@ func (d *Driver) onPermission(request acp.PermissionRequest) {
 		ItemID:    request.ToolCallID,
 		Tool:      firstNonEmpty(request.ToolName, request.Kind, "tool"),
 		Command:   request.Command,
-		Options:   request.Decisions(),
+		Options:   options,
 	}
 	target.gate.Lock()
 	target.emitEvent(core.EventApprovalRequired, func(event *core.Event) {

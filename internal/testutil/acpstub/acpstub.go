@@ -64,9 +64,10 @@ type Model struct {
 
 // Options configures the offline ACP stub.
 type Options struct {
-	ServerName     string
-	Models         []Model
-	CurrentModelID string
+	ServerName       string
+	Models           []Model
+	CurrentModelID   string
+	StrictSessionCwd bool
 }
 
 type historyItem struct {
@@ -202,7 +203,22 @@ func (s *stub) handleCancel(msg message) {
 	cancel()
 }
 
+func (s *stub) requireAuthentication(msg message) bool {
+	mode := strings.TrimSpace(os.Getenv("GO_WANT_ACP_STUB_AUTH_REQUIRED"))
+	if mode == "" {
+		return false
+	}
+	if mode != "all" && mode != msg.Method {
+		return false
+	}
+	s.respondError(msg.ID, -32000, "Authentication required: please sign in or configure a model first.")
+	return true
+}
+
 func (s *stub) handleMethod(msg message) {
+	if s.requireAuthentication(msg) {
+		return
+	}
 	switch msg.Method {
 	case "initialize":
 		s.handleInitialize(msg)
@@ -327,6 +343,13 @@ func (s *stub) handleSessionLoad(msg message) {
 	if !ok {
 		s.respondError(msg.ID, -32001, "session not found")
 		return
+	}
+	if s.opts.StrictSessionCwd && entry.Cwd != "" {
+		cwd := stringField(params, "cwd")
+		if cwd != entry.Cwd {
+			s.respondError(msg.ID, -32602, "Requested cwd does not match the persisted session workspace: "+cwd)
+			return
+		}
 	}
 	s.respond(msg.ID, map[string]any{
 		"sessionId":      entry.ID,
