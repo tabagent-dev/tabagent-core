@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tabagent-dev/tabagent-core/core"
 	"github.com/tabagent-dev/tabagent-core/internal/driverutil"
 	"github.com/tabagent-dev/tabagent-core/internal/transport/codexrpc"
 	"github.com/tabagent-dev/tabagent-core/internal/transport/jsonrpc"
@@ -67,7 +66,7 @@ func (d *Driver) ListSessions(ctx context.Context, req port.ListSessionsRequest)
 	}
 	page, err := client.ThreadList(ctx, req.Cursor, req.Limit, req.IncludeArchived, req.WorkDir)
 	if err != nil {
-		return port.SessionPage{}, driverutil.OperationError(driverName, "ListSessions", core.KindNativeFailure, err)
+		return port.SessionPage{}, classifyCodexRPCError("ListSessions", codexrpc.MethodThreadList, err)
 	}
 	sessions := make([]port.SessionSummary, 0, len(page.Sessions))
 	for _, record := range page.Sessions {
@@ -98,10 +97,7 @@ func (d *Driver) RenameSession(ctx context.Context, sessionID, title string) err
 		return stateErr
 	}
 	if err := client.ThreadNameSet(ctx, sessionID, title); err != nil {
-		if isSessionNotFound(err) {
-			return driverutil.NotFoundError(driverName, "RenameSession", core.ErrSessionNotFound, err)
-		}
-		return driverutil.OperationError(driverName, "RenameSession", core.KindNativeFailure, err)
+		return classifyCodexRPCError("RenameSession", codexrpc.MethodThreadNameSet, err)
 	}
 	return nil
 }
@@ -115,11 +111,12 @@ func (d *Driver) SetSessionArchived(ctx context.Context, sessionID string, archi
 	if stateErr != nil {
 		return stateErr
 	}
+	method := codexrpc.MethodThreadArchive
+	if !archived {
+		method = codexrpc.MethodThreadUnarchive
+	}
 	if err := client.ThreadArchive(ctx, sessionID, archived); err != nil {
-		if isSessionNotFound(err) {
-			return driverutil.NotFoundError(driverName, "SetSessionArchived", core.ErrSessionNotFound, err)
-		}
-		return driverutil.OperationError(driverName, "SetSessionArchived", core.KindNativeFailure, err)
+		return classifyCodexRPCError("SetSessionArchived", method, err)
 	}
 	return nil
 }
@@ -136,14 +133,11 @@ func (d *Driver) ReadHistory(ctx context.Context, req port.HistoryRequest) (port
 	page, err := client.ThreadTurnsList(ctx, req.SessionID, req.Cursor, req.Limit)
 	if err != nil {
 		if !jsonrpc.IsMethodNotFound(err) {
-			if isSessionNotFound(err) {
-				return port.HistoryPage{}, driverutil.NotFoundError(driverName, "ReadHistory", core.ErrSessionNotFound, err)
-			}
-			return port.HistoryPage{}, driverutil.OperationError(driverName, "ReadHistory", core.KindNativeFailure, err)
+			return port.HistoryPage{}, classifyCodexRPCError("ReadHistory", codexrpc.MethodThreadTurnsList, err)
 		}
 		fallback, fallbackErr := client.ThreadRead(ctx, req.SessionID)
 		if fallbackErr != nil {
-			return port.HistoryPage{}, driverutil.OperationError(driverName, "ReadHistory", core.KindNativeFailure, fallbackErr)
+			return port.HistoryPage{}, classifyCodexRPCError("ReadHistory", codexrpc.MethodThreadRead, fallbackErr)
 		}
 		page = fallback
 	}
@@ -191,7 +185,7 @@ func (d *Driver) ListModels(ctx context.Context) ([]port.ModelInfo, error) {
 	}
 	records, err := client.ModelList(ctx)
 	if err != nil {
-		return nil, driverutil.OperationError(driverName, "ListModels", core.KindNativeFailure, err)
+		return nil, classifyCodexRPCError("ListModels", codexrpc.MethodModelList, err)
 	}
 	models := make([]port.ModelInfo, 0, len(records))
 	for _, record := range records {
@@ -224,7 +218,7 @@ func (d *Driver) ListSkills(ctx context.Context) ([]port.SkillInfo, error) {
 	}
 	records, err := client.SkillsList(ctx)
 	if err != nil {
-		return nil, driverutil.OperationError(driverName, "ListSkills", core.KindNativeFailure, err)
+		return nil, classifyCodexRPCError("ListSkills", codexrpc.MethodSkillsList, err)
 	}
 	skills := make([]port.SkillInfo, 0, len(records))
 	for _, record := range records {
@@ -250,7 +244,7 @@ func (d *Driver) ReadSettings(ctx context.Context, scope port.SettingsScope) (po
 	}
 	values, err := client.ConfigRead(ctx, string(scope))
 	if err != nil {
-		return port.Settings{}, driverutil.OperationError(driverName, "ReadSettings", core.KindNativeFailure, err)
+		return port.Settings{}, classifyCodexRPCError("ReadSettings", codexrpc.MethodConfigRead, err)
 	}
 	if values == nil {
 		values = map[string]any{}
@@ -269,7 +263,7 @@ func (d *Driver) UpdateSettings(ctx context.Context, scope port.SettingsScope, v
 	}
 	updated, err := client.ThreadSettingsUpdate(ctx, string(scope), values)
 	if err != nil {
-		return port.Settings{}, driverutil.SettingsUpdateError(driverName, "UpdateSettings", err)
+		return port.Settings{}, classifyCodexRPCError("UpdateSettings", codexrpc.MethodThreadSettingsUpdate, err)
 	}
 	if updated == nil {
 		updated = map[string]any{}

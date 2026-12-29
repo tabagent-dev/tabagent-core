@@ -114,6 +114,7 @@ var (
 	ErrAuthenticationRequired = errors.New("authentication required")
 	ErrSessionBusy            = errors.New("session busy")
 	ErrSessionNotFound        = errors.New("session not found")
+	ErrSessionArchived        = errors.New("session archived")
 	ErrTurnNotActive          = errors.New("turn not active")
 	ErrTurnStopped            = errors.New("turn stopped")
 	ErrRequestConflict        = errors.New("request conflict")
