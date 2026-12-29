@@ -56,5 +56,6 @@ func New(cfg Config) *Driver {
 			"Node.js >= 22.0.0",
 			"Qwen Code CLI (@qwen-code/qwen-code)",
 		},
+		ExplicitSessionConfig: true,
 	})}
 }

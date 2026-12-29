@@ -28,6 +28,8 @@ const (
 	MethodSessionList       = "session/list"
 	MethodSessionPrompt     = "session/prompt"
 	MethodSessionCancel     = "session/cancel"
+	MethodSessionSetConfig  = "session/set_config_option"
+	MethodSessionSetMode    = "session/set_mode"
 	MethodSessionUpdate     = "session/update"
 	MethodRequestPermission = "session/request_permission"
 	MethodSkillsList        = "_x.ai/skills/list"
@@ -176,6 +178,13 @@ func decodeModelCatalog(raw json.RawMessage) ([]ModelDescriptor, string, error) 
 	return list, object.CurrentModelID, nil
 }
 
+// ConfigOption is one native ACP session configuration option.
+type ConfigOption struct {
+	ID           string `json:"id"`
+	Category     string `json:"category,omitempty"`
+	CurrentValue string `json:"currentValue,omitempty"`
+}
+
 // SessionResult describes a created or loaded ACP session.
 type SessionResult struct {
 	SessionID      string            `json:"sessionId"`
@@ -183,6 +192,7 @@ type SessionResult struct {
 	Title          string            `json:"title,omitempty"`
 	Models         []ModelDescriptor `json:"-"`
 	CurrentModelID string            `json:"-"`
+	ConfigOptions  []ConfigOption    `json:"configOptions,omitempty"`
 	Turns          []HistoryTurn     `json:"turns,omitempty"`
 	Metadata       map[string]string `json:"metadata,omitempty"`
 }
@@ -195,6 +205,7 @@ func (s *SessionResult) UnmarshalJSON(data []byte) error {
 		Title          string            `json:"title,omitempty"`
 		Models         json.RawMessage   `json:"models,omitempty"`
 		CurrentModelID string            `json:"currentModelId,omitempty"`
+		ConfigOptions  []ConfigOption    `json:"configOptions,omitempty"`
 		Turns          []HistoryTurn     `json:"turns,omitempty"`
 		Metadata       map[string]string `json:"metadata,omitempty"`
 	}
@@ -210,6 +221,7 @@ func (s *SessionResult) UnmarshalJSON(data []byte) error {
 	s.Title = raw.Title
 	s.Models = models
 	s.CurrentModelID = firstNonEmpty(current, raw.CurrentModelID)
+	s.ConfigOptions = raw.ConfigOptions
 	s.Turns = raw.Turns
 	s.Metadata = raw.Metadata
 	return nil
@@ -662,6 +674,24 @@ func (c *Client) PromptWithOptions(ctx context.Context, sessionID, prompt string
 // Cancel notifies the runtime to cancel the active prompt for sessionID.
 func (c *Client) Cancel(ctx context.Context, sessionID string) error {
 	return c.tr.Notify(ctx, MethodSessionCancel, map[string]any{"sessionId": sessionID})
+}
+
+// SetConfigOption updates one native session configuration option and returns
+// any configuration options echoed by the runtime.
+func (c *Client) SetConfigOption(ctx context.Context, sessionID, configID, value string) ([]ConfigOption, error) {
+	params := map[string]any{"sessionId": sessionID, "configId": configID, "value": value}
+	var result struct {
+		ConfigOptions []ConfigOption `json:"configOptions,omitempty"`
+	}
+	if err := c.tr.Call(ctx, MethodSessionSetConfig, params, &result); err != nil {
+		return nil, err
+	}
+	return result.ConfigOptions, nil
+}
+
+// SetMode switches the native session permission mode.
+func (c *Client) SetMode(ctx context.Context, sessionID, modeID string) error {
+	return c.tr.Call(ctx, MethodSessionSetMode, map[string]any{"sessionId": sessionID, "modeId": modeID}, nil)
 }
 
 // ListSkills queries ACP runtime skills through the xAI extension namespace.

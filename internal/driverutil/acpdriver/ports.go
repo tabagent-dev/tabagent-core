@@ -160,6 +160,7 @@ func (d *Driver) ReadHistory(ctx context.Context, req port.HistoryRequest) (port
 		}
 		return port.HistoryPage{}, driverutil.ACPError(d.cfg.Name, "ReadHistory", loadErr)
 	}
+	d.seedSessionConfig(req.SessionID, loaded.ConfigOptions)
 	if len(loaded.Turns) > 0 {
 		return mapHistoryPage(acp.HistoryPage{Turns: loaded.Turns}, req.SessionID), nil
 	}

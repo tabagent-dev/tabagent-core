@@ -62,12 +62,20 @@ type Model struct {
 	Metadata      map[string]string
 }
 
+// ConfigOption describes one native session configuration option.
+type ConfigOption struct {
+	ID           string
+	Category     string
+	CurrentValue string
+}
+
 // Options configures the offline ACP stub.
 type Options struct {
 	ServerName       string
 	Models           []Model
 	CurrentModelID   string
 	StrictSessionCwd bool
+	ConfigOptions    []ConfigOption
 }
 
 type historyItem struct {
@@ -92,13 +100,14 @@ type historyTurn struct {
 }
 
 type session struct {
-	ID        string
-	Title     string
-	Cwd       string
-	UpdatedAt string
-	Archived  bool
-	Metadata  map[string]string
-	Turns     []historyTurn
+	ID            string
+	Title         string
+	Cwd           string
+	UpdatedAt     string
+	Archived      bool
+	Metadata      map[string]string
+	ConfigOptions []map[string]any
+	Turns         []historyTurn
 }
 
 type stub struct {
@@ -163,6 +172,27 @@ func (s *stub) respondError(id json.RawMessage, code int, text string) {
 
 func (s *stub) notify(method string, params any) {
 	s.writeMessage(notificationFrame{JSONRPC: "2.0", Method: method, Params: params})
+}
+
+func (s *stub) logCall(method string, details map[string]any) {
+	path := strings.TrimSpace(os.Getenv("GO_WANT_ACP_STUB_CALL_LOG"))
+	if path == "" {
+		return
+	}
+	entry := map[string]any{"method": method}
+	for key, value := range details {
+		entry[key] = value
+	}
+	encoded, err := json.Marshal(entry)
+	if err != nil {
+		return
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	defer func() { _ = file.Close() }()
+	_, _ = file.Write(append(encoded, '\n'))
 }
 
 func (s *stub) requestID() json.RawMessage {
@@ -230,7 +260,15 @@ func (s *stub) handleMethod(msg message) {
 		s.handleSessionList(msg)
 	case "session/prompt":
 		s.handleSessionPrompt(msg)
+	case "session/set_config_option":
+		s.handleSetConfigOption(msg)
+	case "session/set_mode":
+		s.handleSetMode(msg)
 	case "_x.ai/session/updates":
+		if os.Getenv("GO_WANT_ACP_STUB_NO_SESSION_UPDATES") == "1" {
+			s.respondError(msg.ID, -32601, "method not found")
+			return
+		}
 		s.handleSessionUpdates(msg)
 	default:
 		s.respondError(msg.ID, -32601, "method not found")
@@ -311,14 +349,44 @@ func (s *stub) newSession(cwd string, params map[string]any) *session {
 		}
 	}
 	entry := &session{
-		ID:        id,
-		Cwd:       cwd,
-		UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		Metadata:  metadata,
+		ID:            id,
+		Cwd:           cwd,
+		UpdatedAt:     time.Now().UTC().Format(time.RFC3339Nano),
+		Metadata:      metadata,
+		ConfigOptions: s.sessionConfigOptions(params),
 	}
 	s.sessions[id] = entry
 	s.order = append(s.order, id)
 	return entry
+}
+
+func (s *stub) sessionConfigOptions(params map[string]any) []map[string]any {
+	if len(s.opts.ConfigOptions) == 0 {
+		return nil
+	}
+	options := make([]map[string]any, 0, len(s.opts.ConfigOptions))
+	for _, option := range s.opts.ConfigOptions {
+		options = append(options, map[string]any{
+			"id": option.ID, "category": option.Category, "currentValue": option.CurrentValue,
+		})
+	}
+	if model := stringField(params, "model"); model != "" {
+		applyConfigValue(options, "model", "model", model)
+	}
+	if effort := stringField(params, "effort"); effort != "" {
+		applyConfigValue(options, "reasoning_effort", "thought_level", effort)
+	}
+	return options
+}
+
+func applyConfigValue(options []map[string]any, id, category, value string) {
+	for _, option := range options {
+		optionID, _ := option["id"].(string)
+		optionCategory, _ := option["category"].(string)
+		if optionID == id || (category != "" && optionCategory == category) {
+			option["currentValue"] = value
+		}
+	}
 }
 
 func (s *stub) handleSessionNew(msg message) {
@@ -328,12 +396,17 @@ func (s *stub) handleSessionNew(msg message) {
 	if modelID == "" {
 		modelID = s.opts.CurrentModelID
 	}
-	s.respond(msg.ID, map[string]any{
+	s.logCall("session/new", map[string]any{"sessionId": entry.ID, "model": stringField(params, "model"), "effort": stringField(params, "effort")})
+	result := map[string]any{
 		"sessionId":      entry.ID,
 		"cwd":            entry.Cwd,
 		"currentModelId": modelID,
 		"metadata":       entry.Metadata,
-	})
+	}
+	if len(entry.ConfigOptions) > 0 {
+		result["configOptions"] = entry.ConfigOptions
+	}
+	s.respond(msg.ID, result)
 }
 
 func (s *stub) handleSessionLoad(msg message) {
@@ -351,12 +424,65 @@ func (s *stub) handleSessionLoad(msg message) {
 			return
 		}
 	}
-	s.respond(msg.ID, map[string]any{
+	s.logCall("session/load", map[string]any{"sessionId": entry.ID})
+	result := map[string]any{
 		"sessionId":      entry.ID,
 		"cwd":            entry.Cwd,
 		"currentModelId": entry.Metadata["model"],
 		"turns":          entry.Turns,
-	})
+	}
+	if len(entry.ConfigOptions) > 0 {
+		result["configOptions"] = entry.ConfigOptions
+	}
+	s.respond(msg.ID, result)
+}
+
+func (s *stub) handleSetConfigOption(msg message) {
+	params := decodeObj(msg.Params)
+	sessionID := stringField(params, "sessionId")
+	configID := stringField(params, "configId")
+	value := stringField(params, "value")
+	s.logCall("session/set_config_option", map[string]any{"sessionId": sessionID, "configId": configID, "value": value})
+	switch os.Getenv("GO_WANT_ACP_STUB_CONFIG_FAULT") {
+	case "malformed":
+		s.writeRaw("{not valid acp config json")
+		return
+	case "crash":
+		_, _ = os.Stderr.WriteString("simulated acp config crash")
+		os.Exit(3)
+	}
+	entry, ok := s.sessions[sessionID]
+	if !ok {
+		s.respondError(msg.ID, -32001, "session not found")
+		return
+	}
+	if rejected := strings.TrimSpace(os.Getenv("GO_WANT_ACP_STUB_REJECT_CONFIG")); rejected != "" && value == rejected {
+		s.respondError(msg.ID, -32602, "unsupported config value: "+rejected)
+		return
+	}
+	applyConfigValue(entry.ConfigOptions, configID, "", value)
+	result := map[string]any{}
+	if len(entry.ConfigOptions) > 0 {
+		result["configOptions"] = entry.ConfigOptions
+	}
+	s.respond(msg.ID, result)
+}
+
+func (s *stub) handleSetMode(msg message) {
+	params := decodeObj(msg.Params)
+	sessionID := stringField(params, "sessionId")
+	modeID := stringField(params, "modeId")
+	s.logCall("session/set_mode", map[string]any{"sessionId": sessionID, "modeId": modeID})
+	entry, ok := s.sessions[sessionID]
+	if !ok {
+		s.respondError(msg.ID, -32001, "session not found")
+		return
+	}
+	if entry.Metadata == nil {
+		entry.Metadata = map[string]string{}
+	}
+	entry.Metadata["mode"] = modeID
+	s.respond(msg.ID, map[string]any{})
 }
 
 func promptText(raw json.RawMessage) string {
@@ -397,6 +523,7 @@ func (s *stub) handleSessionPrompt(msg message) {
 		s.respondError(msg.ID, -32001, "session not found")
 		return
 	}
+	s.logCall("session/prompt", map[string]any{"sessionId": sessionID, "model": stringField(params, "model"), "effort": stringField(params, "effort")})
 	prompt := promptText(msg.Params)
 	lower := strings.ToLower(prompt)
 	switch {

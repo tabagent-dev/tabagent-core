@@ -20,5 +20,9 @@ func TestHelperProcess(t *testing.T) {
 			ContextWindow: 200000,
 		}},
 		StrictSessionCwd: true,
+		ConfigOptions: []acpstub.ConfigOption{
+			{ID: "model", Category: "model", CurrentValue: "qwen-test"},
+			{ID: "reasoning_effort", Category: "thought_level", CurrentValue: "medium"},
+		},
 	})
 }
