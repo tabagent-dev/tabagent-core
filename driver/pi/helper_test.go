@@ -149,6 +149,8 @@ func (s *piStub) handle(record map[string]any) {
 		s.handlePrompt(record)
 	case "abort":
 		s.handleAbort(record)
+	case "abort_retry":
+		s.handleAbortRetry(record)
 	default:
 		s.respondError(record["id"], recordType, "unknown command")
 	}
@@ -317,16 +319,93 @@ func (s *piStub) appendUser(text string) {
 }
 
 func (s *piStub) appendAssistant(text, stopReason string) {
+	s.appendAssistantWithReason(text, stopReason, "")
+}
+
+func (s *piStub) appendAssistantWithReason(text, stopReason, errorMessage string) {
 	if s.active == nil {
 		return
 	}
-	content := []map[string]any{{"type": "text", "text": text}}
-	s.active.Messages = append(s.active.Messages, map[string]any{
+	content := []map[string]any{}
+	if text != "" {
+		content = append(content, map[string]any{"type": "text", "text": text})
+	}
+	message := map[string]any{
 		"role":       "assistant",
 		"content":    content,
 		"stopReason": stopReason,
 		"timestamp":  float64(time.Now().UnixMilli()),
-	})
+	}
+	if errorMessage != "" {
+		message["errorMessage"] = errorMessage
+	}
+	s.active.Messages = append(s.active.Messages, message)
+}
+
+func (s *piStub) emitAssistantMessageEnd(text, stopReason, errorMessage string) {
+	content := []map[string]any{}
+	if text != "" {
+		content = append(content, map[string]any{"type": "text", "text": text})
+	}
+	message := map[string]any{
+		"role":       "assistant",
+		"content":    content,
+		"stopReason": stopReason,
+		"timestamp":  float64(time.Now().UnixMilli()),
+	}
+	if errorMessage != "" {
+		message["errorMessage"] = errorMessage
+	}
+	s.event("message_end", map[string]any{"message": message})
+}
+
+func (s *piStub) emitRetryRecoverTurn() {
+	const errMsg = "Connection error.: ECONNRESET: socket closed"
+	s.appendAssistantWithReason("", "error", errMsg)
+	s.emitAssistantMessageEnd("", "error", errMsg)
+	s.event("agent_end", map[string]any{"messages": []any{}, "willRetry": true})
+	s.event("auto_retry_start", map[string]any{"attempt": 1, "maxAttempts": 3, "delayMs": 50, "errorMessage": errMsg})
+	s.event("agent_start", map[string]any{})
+	s.event("auto_retry_end", map[string]any{"success": true, "attempt": 1})
+	s.event("message_update", map[string]any{"assistantMessageEvent": map[string]any{"type": "text_delta", "contentIndex": 0, "delta": "Recovered after retry"}})
+	s.appendAssistant("Recovered after retry", "stop")
+	s.emitAssistantMessageEnd("Recovered after retry", "stop", "")
+	s.event("agent_end", map[string]any{"messages": []any{}, "willRetry": false})
+	s.event("agent_settled", map[string]any{"aborted": false})
+}
+
+func (s *piStub) emitRetryExhaustedTurn() {
+	const errMsg = "Connection error.: ECONNRESET: retries exhausted"
+	s.appendAssistantWithReason("", "error", errMsg)
+	s.emitAssistantMessageEnd("", "error", errMsg)
+	s.event("agent_end", map[string]any{"messages": []any{}, "willRetry": true})
+	s.event("auto_retry_start", map[string]any{"attempt": 1, "maxAttempts": 2, "delayMs": 10, "errorMessage": errMsg})
+	s.appendAssistantWithReason("", "error", errMsg)
+	s.emitAssistantMessageEnd("", "error", errMsg)
+	s.event("auto_retry_end", map[string]any{"success": false, "attempt": 2, "finalError": errMsg})
+	s.event("agent_end", map[string]any{"messages": []any{}, "willRetry": false})
+	s.event("agent_settled", map[string]any{"aborted": false})
+}
+
+func (s *piStub) startRetryCancel() {
+	const errMsg = "Connection error.: ECONNRESET: waiting for retry"
+	s.appendAssistantWithReason("", "error", errMsg)
+	s.emitAssistantMessageEnd("", "error", errMsg)
+	s.event("agent_end", map[string]any{"messages": []any{}, "willRetry": true})
+	s.event("auto_retry_start", map[string]any{"attempt": 1, "maxAttempts": 3, "delayMs": 500, "errorMessage": errMsg})
+	s.pendingAbort = func() {
+		s.event("message_end", map[string]any{
+			"message": map[string]any{
+				"role":       "assistant",
+				"content":    []any{},
+				"stopReason": "aborted",
+				"timestamp":  float64(time.Now().UnixMilli()),
+			},
+		})
+		s.event("agent_end", map[string]any{"messages": []any{}, "willRetry": false})
+		s.event("agent_settled", map[string]any{"aborted": true})
+		s.appendAssistant("", "aborted")
+	}
 }
 
 func (s *piStub) emitCompletedTurn(text string) {
@@ -363,6 +442,12 @@ func (s *piStub) handlePrompt(record map[string]any) {
 	s.respond(record["id"], "prompt", map[string]any{"disposition": "started"})
 	s.appendUser(message)
 	switch {
+	case strings.Contains(lower, "retry recover"):
+		s.emitRetryRecoverTurn()
+	case strings.Contains(lower, "retry exhausted"):
+		s.emitRetryExhaustedTurn()
+	case strings.Contains(lower, "retry cancel"):
+		s.startRetryCancel()
 	case strings.Contains(lower, "approval"):
 		s.startConfirm()
 	case strings.Contains(lower, "question"):
@@ -479,7 +564,26 @@ func (s *piStub) emitDefaultTurn() {
 	s.appendAssistant("Hello world", "stop")
 }
 
+func (s *piStub) recordCommandLog(command string) {
+	path := os.Getenv("GO_WANT_PI_STUB_COMMAND_LOG")
+	if path == "" {
+		return
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	defer func() { _ = file.Close() }()
+	_, _ = file.WriteString(command + "\n")
+}
+
+func (s *piStub) handleAbortRetry(record map[string]any) {
+	s.recordCommandLog("abort_retry")
+	s.respond(record["id"], "abort_retry", map[string]any{"status": "ok"})
+}
+
 func (s *piStub) handleAbort(record map[string]any) {
+	s.recordCommandLog("abort")
 	callback := s.pendingAbort
 	s.pendingAbort = nil
 	if callback != nil {

@@ -223,7 +223,8 @@ func assistantStatus(message pirpc.AgentMessage) (port.TurnStatus, string) {
 	}
 }
 
-func messagesToTurns(messages []pirpc.AgentMessage, sessionID string) []port.Turn {
+func messagesToTurns(messages []pirpc.AgentMessage, sessionID string, protectActive ...bool) []port.Turn {
+	protect := len(protectActive) > 0 && protectActive[0]
 	turns := make([]port.Turn, 0)
 	var current *port.Turn
 	ensureTurn := func(message pirpc.AgentMessage) *port.Turn {
@@ -266,10 +267,13 @@ func messagesToTurns(messages []pirpc.AgentMessage, sessionID string) []port.Tur
 		case "assistant":
 			turn := ensureTurn(message)
 			turn.Items = append(turn.Items, assistantItems(message.Content, timestamp)...)
-			turn.CompletedAt = timestamp
-			if status, errMsg := assistantStatus(message); status != port.TurnStatusRunning {
-				turn.Status = status
-				turn.Error = errMsg
+			status, errMsg := assistantStatus(message)
+			turn.Status = status
+			turn.Error = errMsg
+			if status == port.TurnStatusRunning {
+				turn.CompletedAt = time.Time{}
+			} else {
+				turn.CompletedAt = timestamp
 			}
 		case "toolresult":
 			turn := ensureTurn(message)
@@ -289,7 +293,14 @@ func messagesToTurns(messages []pirpc.AgentMessage, sessionID string) []port.Tur
 			})
 		}
 	}
+	last := len(turns) - 1
 	for i := range turns {
+		if protect && i == last {
+			turns[i].Status = port.TurnStatusRunning
+			turns[i].Error = ""
+			turns[i].CompletedAt = time.Time{}
+			continue
+		}
 		if turns[i].Status == port.TurnStatusRunning {
 			turns[i].Status = port.TurnStatusCompleted
 		}
@@ -319,7 +330,10 @@ func (d *Driver) ReadHistory(ctx context.Context, req port.HistoryRequest) (port
 	if err != nil {
 		return port.HistoryPage{}, driverutil.OperationError(driverName, "ReadHistory", core.KindNativeFailure, err)
 	}
-	turns := messagesToTurns(messages, req.SessionID)
+	d.mu.Lock()
+	activeTurn := d.bySession[req.SessionID]
+	d.mu.Unlock()
+	turns := messagesToTurns(messages, req.SessionID, activeTurn != nil)
 	if req.Limit > 0 && len(turns) > req.Limit {
 		turns = turns[:req.Limit]
 	}

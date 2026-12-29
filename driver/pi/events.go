@@ -24,6 +24,7 @@ type turn struct {
 	text     strings.Builder
 	terminal bool
 	closed   bool
+	retrying bool
 	stopMode string
 	stopErr  string
 }
@@ -136,6 +137,18 @@ func (t *turn) emitTerminal(eventType core.EventType, text string, cause error) 
 	return true
 }
 
+func (t *turn) setRetrying(retrying bool) {
+	t.mu.Lock()
+	t.retrying = retrying
+	t.mu.Unlock()
+}
+
+func (t *turn) isRetrying() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.retrying
+}
+
 func (t *turn) setAssistantResult(stopReason, errorMessage string) {
 	t.mu.Lock()
 	t.stopMode = stopReason
@@ -212,7 +225,16 @@ func (d *Driver) handleEventForTurn(target *turn, event pirpc.Event) {
 		d.emitToolProgress(target, event)
 	case "tool_execution_end":
 		d.emitToolCompleted(target, event)
+	case "agent_end":
+		if event.WillRetry {
+			target.setRetrying(true)
+		}
+	case "auto_retry_start":
+		target.setRetrying(true)
+	case "auto_retry_end":
+		target.setRetrying(false)
 	case "agent_settled":
+		target.setRetrying(false)
 		d.handleAgentSettled(target, event)
 	}
 }
