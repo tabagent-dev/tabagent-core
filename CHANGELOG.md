@@ -8,6 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Two new independent ACP driver packages bringing the SDK to 12 drivers:
+  - `driver/goose` (`goose-acp`) implementing `core.Driver`, `port.SessionCatalog` (including native `_goose/unstable/session/rename`, `archive`, and `unarchive` extensions), `port.HistoryReader`, and `port.ModelAndSettings`, with missing-configuration authentication error classification.
+  - `driver/mimo` (`mimo acp --pure`) implementing `core.Driver`, `port.SessionCatalog`, `port.HistoryReader`, and `port.ModelAndSettings`, featuring project directory validation, per-process explicit `session/set_model`, synthetic `<system-reminder>` replay filtering, and driver-scoped pure-Go read-only SQLite WAL terminal error recovery and cross-project session discovery.
+- Reference CLI (`cmd/tabagent-core`), `tools/liveverify`, and ephemeral Docker isolated verification harness (`scripts/docker-verify/`) extended to all 12 drivers (`goose` and `mimo` added).
+- Synchronized 8-language README driver matrices, architecture diagrams, and `NOTICE` updated to cover all 12 drivers.
+- ACP transport helpers for `session/set_model`, custom extension RPC invocation, configurable replay update filters, and configurable replay drain timeouts.
+
+### Changed
+- Shared ACP `ReadHistory` paginates `session/list` lookups when resolving missing session working directories, and `driver/antigravity` raises its replay drain timeout to 20s for larger sessions.
+- Verified `driver/opencode` compatibility against OpenCode `2.7.0`.
+
+### Fixed
+- Shared ACP update decoding now handles both object and array `content` payloads (supporting Kimi Code `2.12` tool update arrays) while preserving synthetic metadata.
+- Shared ACP lifecycle clears pending permission requests on cancellation or close, enforces a bounded cancellation fallback, settles unfinished tool items before terminal turn events, and recognizes JSON-RPC `-32002` not-found errors as `core.ErrSessionNotFound`.
+- `driver/codex` extends authentication-required classification to cover HTTP 401, `token_revoked`, `invalid_token`, and `auth required` rejections while preserving precedence and underlying `%w` cause chains.
+- `driver/grok` aligns authentication-required classification and preserves underlying `*jsonrpc.RPCError` cause chains across lifecycle and port calls.
+- `driver/claude` immediately closes stdin and cleans up the bridge subprocess on startup or bind failure while preserving the underlying error chain.
+
+## [0.3.0] - 2026-12-29
+
+### Added
 - `core.ErrSessionArchived` sentinel error for distinguishing archived-session rejections from generic runtime failures while preserving the underlying `*jsonrpc.RPCError` cause chain.
 - ACP transport decoding for `configOptions` returned by `session/new` and `session/load`, together with `session/set_config_option` and `session/set_mode` client methods.
 - Pi RPC `abort_retry` client command and auto-retry lifecycle event fields (`willRetry`, `auto_retry_start`, `auto_retry_end`).

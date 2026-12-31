@@ -27,7 +27,7 @@
 |  Independent Driver Packages (import only what you need)              |
 |  driver/codex  driver/opencode  driver/claude  driver/grok            |
 |  driver/antigravity  driver/cursor  driver/pi  driver/qwen            |
-|  driver/kimi  driver/minimax                                          |
+|  driver/kimi  driver/minimax  driver/goose  driver/mimo               |
 +-------------------+-------------------------------+-------------------+
                     |                               |
                     v                               v
@@ -42,7 +42,7 @@
 
 ## Матрица поддержки драйверов
 
-Все 10 независимых драйверов перед слиянием проходят публичный набор контрактных тестов `conformance`.
+Все 12 независимых драйверов перед слиянием проходят публичный набор контрактных тестов `conformance`.
 
 | Драйвер | Семейство транспорта | Ядро API | Каталог и история | Модели и настройки | Требования среды | Статус |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -56,6 +56,8 @@
 | `qwen` | ACP (`qwen --acp`) | Полная | Поддерживается | Поддерживается | Чистый Go + Qwen Code CLI (Node.js >= 22.0.0) | Доступно |
 | `kimi` | ACP (`kimi acp`) | Полная | Поддерживается | Поддерживается | Чистый Go + Kimi Code CLI v2 | Доступно |
 | `minimax` | ACP (`mcode acp --no-ptc`) | Полная | Поддерживается | Поддерживается | Чистый Go + MiniMax Code CLI (Node.js >= 22.19) | Доступно |
+| `goose` | ACP (`goose-acp`) | Полная | Поддерживается | Поддерживается | Чистый Go + Goose CLI (`goose-acp`, Linux glibc >= 2.28) | Доступно |
+| `mimo` | ACP (`mimo acp --pure`) | Полная | Поддерживается | Поддерживается | Чистый Go + MiMo Code CLI (`mimo`) | Доступно |
 
 Неподдерживаемые нативной средой опциональные функции всегда возвращают структурированную ошибку с обёрнутой `core.ErrUnsupported`, без скрытой деградации или подделки финальных состояний. Подробнее см. [ADR-0002](docs/adr/0002-error-contract-and-capability-declarations.md) (на английском).
 

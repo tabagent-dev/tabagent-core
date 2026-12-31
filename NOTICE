@@ -8,7 +8,7 @@ Third-Party Trademarks and Terms of Service Notice:
 This repository provides an open-source Go SDK and adapter abstractions for
 interoperating with independently distributed AI Coding Agent command-line
 tools and SDKs (including Codex, OpenCode, Claude Code, Grok, Antigravity,
-Cursor, Pi, Qwen Code, Kimi Code, and MiniMax Code).
+Cursor, Pi, Qwen Code, Kimi Code, MiniMax Code, Goose, and MiMo Code).
 
 All third-party product names, logos, and trademarks are the property of their
 respective owners. Use of these names is strictly for identification and

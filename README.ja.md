@@ -27,7 +27,7 @@
 |  Independent Driver Packages (import only what you need)              |
 |  driver/codex  driver/opencode  driver/claude  driver/grok            |
 |  driver/antigravity  driver/cursor  driver/pi  driver/qwen            |
-|  driver/kimi  driver/minimax                                          |
+|  driver/kimi  driver/minimax  driver/goose  driver/mimo               |
 +-------------------+-------------------------------+-------------------+
                     |                               |
                     v                               v
@@ -42,7 +42,7 @@
 
 ## ドライバー対応マトリクス
 
-全 10 種の独立ドライバーはマージ前に公開 `conformance` 契約テストスイートで検証されます。
+全 12 種の独立ドライバーはマージ前に公開 `conformance` 契約テストスイートで検証されます。
 
 | ドライバー | トランスポート方式 | コア API | 一覧と履歴 | モデルと設定 | 実行前提 | ステータス |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -56,6 +56,8 @@
 | `qwen` | ACP (`qwen --acp`) | 完全対応 | 対応 | 対応 | 純 Go + Qwen Code CLI (Node.js >= 22.0.0) | 利用可能 |
 | `kimi` | ACP (`kimi acp`) | 完全対応 | 対応 | 対応 | 純 Go + Kimi Code CLI v2 | 利用可能 |
 | `minimax` | ACP (`mcode acp --no-ptc`) | 完全対応 | 対応 | 対応 | 純 Go + MiniMax Code CLI (Node.js >= 22.19) | 利用可能 |
+| `goose` | ACP (`goose-acp`) | 完全対応 | 対応 | 対応 | 純 Go + Goose CLI (`goose-acp`, Linux glibc >= 2.28) | 利用可能 |
+| `mimo` | ACP (`mimo acp --pure`) | 完全対応 | 対応 | 対応 | 純 Go + MiMo Code CLI (`mimo`) | 利用可能 |
 
 ネイティブランタイムが未対応のオプション機能は、暗黙にダウングレードしたり終了状態を偽装したりせず、必ず `core.ErrUnsupported` をラップした構造化エラーを返します。詳細は英語の [ADR-0002](docs/adr/0002-error-contract-and-capability-declarations.md) を参照してください。
 

@@ -27,7 +27,7 @@ Moderne AI Coding Agents verwenden sehr unterschiedliche Protokolle (JSON-RPC ü
 |  Independent Driver Packages (import only what you need)              |
 |  driver/codex  driver/opencode  driver/claude  driver/grok            |
 |  driver/antigravity  driver/cursor  driver/pi  driver/qwen            |
-|  driver/kimi  driver/minimax                                          |
+|  driver/kimi  driver/minimax  driver/goose  driver/mimo               |
 +-------------------+-------------------------------+-------------------+
                     |                               |
                     v                               v
@@ -42,7 +42,7 @@ Die Abhängigkeitsrichtung ist strikt unidirektional und wird in der CI automati
 
 ## Treiber-Unterstützungsmatrix
 
-Alle 10 unabhängigen Treiber werden vor dem Merge gegen die öffentliche `conformance`-Suite verifiziert.
+Alle 12 unabhängigen Treiber werden vor dem Merge gegen die öffentliche `conformance`-Suite verifiziert.
 
 | Treiber | Protokollfamilie | Kern-API | Katalog & Verlauf | Modelle & Einstellungen | Laufzeitvoraussetzung | Status |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -56,6 +56,8 @@ Alle 10 unabhängigen Treiber werden vor dem Merge gegen die öffentliche `confo
 | `qwen` | ACP (`qwen --acp`) | Vollständig | Unterstützt | Unterstützt | Reines Go + Qwen Code CLI (Node.js >= 22.0.0) | Verfügbar |
 | `kimi` | ACP (`kimi acp`) | Vollständig | Unterstützt | Unterstützt | Reines Go + Kimi Code CLI v2 | Verfügbar |
 | `minimax` | ACP (`mcode acp --no-ptc`) | Vollständig | Unterstützt | Unterstützt | Reines Go + MiniMax Code CLI (Node.js >= 22.19) | Verfügbar |
+| `goose` | ACP (`goose-acp`) | Vollständig | Unterstützt | Unterstützt | Reines Go + Goose CLI (`goose-acp`, Linux glibc >= 2.28) | Verfügbar |
+| `mimo` | ACP (`mimo acp --pure`) | Vollständig | Unterstützt | Unterstützt | Reines Go + MiMo Code CLI (`mimo`) | Verfügbar |
 
 Nicht unterstützte optionale Funktionen liefern stets einen strukturierten Fehler mit umschlossenem `core.ErrUnsupported` statt stiller Rückstufung oder synthetischer Endzustände. Siehe [ADR-0002](docs/adr/0002-error-contract-and-capability-declarations.md) (Englisch).
 
