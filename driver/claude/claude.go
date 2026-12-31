@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -189,7 +190,7 @@ func (d *Driver) Start(ctx context.Context) error {
 	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
-		d.rollbackStart(tr, proc)
+		_ = d.rollbackStart(tr, proc)
 		removeScript(scriptPath)
 		return core.WrapError(core.ErrDriverClosed, core.KindUnavailable, driverName, "Start")
 	}
@@ -207,14 +208,14 @@ func (d *Driver) Start(ctx context.Context) error {
 	d.mu.Lock()
 	if d.closed {
 		d.mu.Unlock()
-		d.rollbackStart(tr, proc)
+		_ = d.rollbackStart(tr, proc)
 		removeScript(scriptPath)
 		return core.WrapError(core.ErrDriverClosed, core.KindUnavailable, driverName, "Start")
 	}
 	if d.terminalErr != nil {
 		terminalErr := d.terminalErr
 		d.mu.Unlock()
-		d.rollbackStart(tr, proc)
+		_ = d.rollbackStart(tr, proc)
 		removeScript(scriptPath)
 		return terminalErr
 	}
@@ -226,10 +227,13 @@ func (d *Driver) Start(ctx context.Context) error {
 
 func (d *Driver) startFailure(tr *jsonrpc.Transport, proc *process.ManagedProcess, scriptPath string, cause error) error {
 	closed := d.isClosed()
-	d.rollbackStart(tr, proc)
+	cleanupErr := d.rollbackStart(tr, proc)
 	removeScript(scriptPath)
 	if closed {
-		return core.WrapError(core.ErrDriverClosed, core.KindUnavailable, driverName, "Start")
+		return core.WrapError(errors.Join(core.ErrDriverClosed, cleanupErr), core.KindUnavailable, driverName, "Start")
+	}
+	if cleanupErr != nil {
+		cause = errors.Join(cause, cleanupErr)
 	}
 	return driverutil.TerminalError(driverName, "Start", cause)
 }
@@ -240,7 +244,7 @@ func removeScript(path string) {
 	}
 }
 
-func (d *Driver) rollbackStart(tr *jsonrpc.Transport, proc *process.ManagedProcess) {
+func (d *Driver) rollbackStart(tr *jsonrpc.Transport, proc *process.ManagedProcess) error {
 	d.mu.Lock()
 	opCancel := d.opCancel
 	d.opCtx = nil
@@ -252,12 +256,33 @@ func (d *Driver) rollbackStart(tr *jsonrpc.Transport, proc *process.ManagedProce
 	if opCancel != nil {
 		opCancel()
 	}
+	var errs []error
+	if proc != nil {
+		if err := closeIgnoringClosed(proc.Stdin()); err != nil {
+			errs = append(errs, fmt.Errorf("close bridge stdin: %w", err))
+		}
+	}
 	if tr != nil {
-		_ = tr.Close()
+		if err := tr.Close(); err != nil && !errors.Is(err, jsonrpc.ErrClosed) {
+			errs = append(errs, fmt.Errorf("close bridge transport: %w", err))
+		}
 	}
 	if proc != nil {
-		_ = proc.Stop(context.Background())
+		if err := proc.Stop(context.Background()); err != nil {
+			errs = append(errs, fmt.Errorf("stop bridge process: %w", err))
+		}
 	}
+	return errors.Join(errs...)
+}
+
+func closeIgnoringClosed(closer io.Closer) error {
+	if closer == nil {
+		return nil
+	}
+	if err := closer.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+		return err
+	}
+	return nil
 }
 
 func (d *Driver) isClosed() bool {

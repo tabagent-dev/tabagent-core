@@ -84,7 +84,7 @@ func (d *Driver) ListSessions(ctx context.Context, req port.ListSessionsRequest)
 	client := d.currentClient()
 	result, err := client.ListSessions(ctx, req.Cursor, req.Limit)
 	if err != nil {
-		return port.SessionPage{}, driverutil.OperationError(driverName, "ListSessions", core.KindNativeFailure, err)
+		return port.SessionPage{}, driverutil.ACPError(driverName, "ListSessions", err)
 	}
 	sessions := make([]port.SessionSummary, 0, len(result.Sessions))
 	for _, item := range result.Sessions {
@@ -136,14 +136,14 @@ func (d *Driver) ReadHistory(ctx context.Context, req port.HistoryRequest) (port
 		if acp.IsSessionNotFound(err) {
 			return port.HistoryPage{}, driverutil.NotFoundError(driverName, "ReadHistory", core.ErrSessionNotFound, err)
 		}
-		return port.HistoryPage{}, driverutil.OperationError(driverName, "ReadHistory", core.KindNativeFailure, err)
+		return port.HistoryPage{}, driverutil.ACPError(driverName, "ReadHistory", err)
 	}
 	loaded, loadErr := client.LoadSession(ctx, req.SessionID, "")
 	if loadErr != nil {
 		if acp.IsSessionNotFound(loadErr) {
 			return port.HistoryPage{}, driverutil.NotFoundError(driverName, "ReadHistory", core.ErrSessionNotFound, loadErr)
 		}
-		return port.HistoryPage{}, driverutil.OperationError(driverName, "ReadHistory", core.KindNativeFailure, loadErr)
+		return port.HistoryPage{}, driverutil.ACPError(driverName, "ReadHistory", loadErr)
 	}
 	return mapHistoryPage(acp.HistoryPage{Turns: loaded.Turns}, req.SessionID), nil
 }

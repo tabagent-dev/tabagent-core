@@ -49,8 +49,18 @@ func isCodexAuthRequired(err error) bool {
 	if !errors.As(err, &rpcErr) {
 		return false
 	}
-	return rpcErr.Code == codexRPCAuthFailed &&
-		strings.Contains(strings.ToLower(rpcErr.Message), "authentication required")
+	lower := strings.ToLower(rpcErr.Message)
+	if rpcErr.Code == codexRPCAuthFailed && strings.Contains(lower, "authentication required") {
+		return true
+	}
+	if rpcErr.Code != codexRPCAuthFailed && rpcErr.Code != codexRPCServerError && rpcErr.Code != codexRPCInvalidRequest {
+		return false
+	}
+	return strings.Contains(lower, "401 unauthorized") ||
+		strings.Contains(lower, "token_revoked") ||
+		strings.Contains(lower, "invalid_token") ||
+		strings.Contains(lower, "authentication required") ||
+		strings.Contains(lower, "auth required")
 }
 
 func isCodexArchivedRejection(method string, rpcErr *jsonrpc.RPCError) bool {

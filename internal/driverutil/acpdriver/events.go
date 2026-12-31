@@ -20,12 +20,16 @@ type turn struct {
 	sessionID string
 	queue     *driverutil.EventQueue
 
-	gate     sync.Mutex
-	mu       sync.Mutex
-	seq      int64
-	text     strings.Builder
-	terminal bool
-	closed   bool
+	gate            sync.Mutex
+	mu              sync.Mutex
+	seq             int64
+	text            strings.Builder
+	terminal        bool
+	closed          bool
+	cancel          context.CancelFunc
+	cancelRequested bool
+	openTools       map[string]string
+	toolOrder       []string
 }
 
 func newTurn(driver *Driver, turnID, sessionID string) *turn {
@@ -34,6 +38,7 @@ func newTurn(driver *Driver, turnID, sessionID string) *turn {
 		id:        turnID,
 		sessionID: sessionID,
 		queue:     driverutil.NewEventQueue(),
+		openTools: make(map[string]string),
 	}
 }
 
@@ -41,6 +46,88 @@ func (t *turn) markClosed() {
 	t.mu.Lock()
 	t.closed = true
 	t.mu.Unlock()
+}
+
+func (t *turn) setCancel(cancel context.CancelFunc) {
+	t.mu.Lock()
+	t.cancel = cancel
+	t.mu.Unlock()
+}
+
+func (t *turn) setCancelRequested() {
+	t.mu.Lock()
+	t.cancelRequested = true
+	t.mu.Unlock()
+}
+
+func (t *turn) wasCancelRequested() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.cancelRequested
+}
+
+func (t *turn) cancelContext() {
+	t.mu.Lock()
+	cancel := t.cancel
+	t.cancel = nil
+	t.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (t *turn) noteToolStarted(id, name string) {
+	if id == "" {
+		return
+	}
+	t.mu.Lock()
+	if _, exists := t.openTools[id]; !exists {
+		t.toolOrder = append(t.toolOrder, id)
+	}
+	if name != "" {
+		t.openTools[id] = name
+	}
+	t.mu.Unlock()
+}
+
+func (t *turn) noteToolFinished(id string) {
+	if id == "" {
+		return
+	}
+	t.mu.Lock()
+	delete(t.openTools, id)
+	t.mu.Unlock()
+}
+
+// settleOpenTools emits terminal tool events for every tool call that started
+// in this turn but never received a terminal update.
+func (t *turn) settleOpenTools(status string, isError bool) {
+	t.mu.Lock()
+	if t.closed || t.terminal {
+		t.mu.Unlock()
+		return
+	}
+	events := make([]core.Event, 0)
+	for _, id := range t.toolOrder {
+		name, open := t.openTools[id]
+		if !open {
+			continue
+		}
+		delete(t.openTools, id)
+		event := t.nextEventLocked(core.EventToolCompleted)
+		event.ItemID = id
+		event.Tool = &core.ToolEvent{
+			ID:      id,
+			Name:    firstNonEmpty(name, "tool"),
+			Status:  status,
+			IsError: isError,
+		}
+		events = append(events, event)
+	}
+	t.mu.Unlock()
+	for _, event := range events {
+		t.queue.Push(event)
+	}
 }
 
 func (t *turn) nextEventLocked(eventType core.EventType) core.Event {
@@ -145,40 +232,66 @@ func isTerminalEvent(eventType core.EventType) bool {
 	}
 }
 
-func (d *Driver) runPrompt(client *acp.Client, target *turn, ctx context.Context, prompt string, options map[string]any, onSent func()) {
+func (d *Driver) runPrompt(client *acp.Client, target *turn, ctx context.Context, turnCancel context.CancelFunc, req core.SendRequest, options map[string]any, onSent func()) {
 	defer d.turnWG.Done()
+	defer turnCancel()
 	defer onSent()
-	result, err := client.PromptWithOptions(ctx, target.sessionID, prompt, options, onSent)
+	var hookState any
+	if d.cfg.BeforePrompt != nil {
+		state, err := d.cfg.BeforePrompt(ctx, req)
+		if err != nil {
+			target.gate.Lock()
+			d.failTurn(target, d.promptError(err))
+			target.gate.Unlock()
+			return
+		}
+		hookState = state
+	}
+	result, err := client.PromptWithOptions(ctx, target.sessionID, req.Prompt, options, onSent)
 	if err != nil {
-		wrapped := promptError(d.cfg.Name, err)
+		wrapped := d.promptError(err)
 		target.gate.Lock()
 		d.failTurn(target, wrapped)
 		target.gate.Unlock()
 		return
+	}
+	if d.cfg.AfterPrompt != nil {
+		adjusted, hookErr := d.cfg.AfterPrompt(ctx, req, result, hookState, target.wasCancelRequested())
+		if hookErr != nil {
+			target.gate.Lock()
+			d.failTurn(target, d.promptError(hookErr))
+			target.gate.Unlock()
+			return
+		}
+		result = adjusted
 	}
 	target.gate.Lock()
 	finishPromptTurn(d, target, result)
 	target.gate.Unlock()
 }
 
-func promptError(driver string, err error) error {
-	if acp.IsAuthenticationRequired(err) {
-		return driverutil.AuthenticationRequiredError(driver, "stream.Next", err)
+func (d *Driver) promptError(err error) error {
+	if d.isAuthRequired(err) || errors.Is(err, core.ErrAuthenticationRequired) {
+		return driverutil.AuthenticationRequiredError(d.cfg.Name, "stream.Next", err)
 	}
 	var rpcErr *jsonrpc.RPCError
 	if errors.As(err, &rpcErr) {
-		return driverutil.OperationError(driver, "stream.Next", core.KindNativeFailure, err)
+		return driverutil.OperationError(d.cfg.Name, "stream.Next", core.KindNativeFailure, err)
 	}
-	return driverutil.TerminalError(driver, "stream.Next", err)
+	return driverutil.TerminalError(d.cfg.Name, "stream.Next", err)
 }
 
 func (d *Driver) failTurn(target *turn, err error) {
 	target.mu.Lock()
 	alreadyClosed := target.closed || target.terminal
-	if !alreadyClosed {
-		target.closed = true
-	}
 	target.mu.Unlock()
+	if !alreadyClosed {
+		target.settleOpenTools("failed", true)
+		target.mu.Lock()
+		target.closed = true
+		target.mu.Unlock()
+	}
+	d.clearTurnPermissions(target.sessionID)
 	d.detachTurn(target)
 	if !alreadyClosed {
 		target.queue.Finish(err)
@@ -188,18 +301,29 @@ func (d *Driver) failTurn(target *turn, err error) {
 func finishPromptTurn(d *Driver, target *turn, result acp.PromptResult) {
 	switch strings.ToLower(strings.TrimSpace(result.StopReason)) {
 	case "cancelled", "canceled", "interrupted":
+		target.settleOpenTools("cancelled", false)
 		target.emitTerminal(core.EventTurnCancelled, "", nil)
 	case "refusal", "failed", "error":
+		target.settleOpenTools("failed", true)
 		message := result.Error
 		if message == "" {
 			message = "prompt failed"
 		}
 		target.emitTerminal(core.EventTurnFailed, "", errors.New(message))
 	default:
+		target.settleOpenTools("completed", false)
 		target.emitCompleted("")
 	}
+	d.clearTurnPermissions(target.sessionID)
 	d.detachTurn(target)
 	target.queue.Finish(nil)
+}
+
+func (d *Driver) clearTurnPermissions(sessionID string) {
+	client := d.currentClient()
+	if client != nil {
+		client.ClearPendingPermissions(sessionID)
+	}
 }
 
 func (d *Driver) onUpdate(update acp.Update) {
@@ -243,6 +367,7 @@ func (d *Driver) emitToolStarted(target *turn, update acp.Update) {
 	if status == "" {
 		status = "started"
 	}
+	target.noteToolStarted(update.ToolCallID, toolName(update))
 	tool := &core.ToolEvent{ID: update.ToolCallID, Name: toolName(update), Status: status}
 	target.emitEvent(core.EventToolStarted, func(event *core.Event) {
 		event.ItemID = update.ToolCallID
@@ -254,6 +379,12 @@ func (d *Driver) emitToolProgressOrCompleted(target *turn, update acp.Update, ev
 	status := update.Status
 	if status == "" {
 		status = "running"
+	}
+	lower := strings.ToLower(strings.TrimSpace(status))
+	if lower == "completed" || lower == "failed" || lower == "error" || lower == "cancelled" || lower == "canceled" {
+		target.noteToolFinished(update.ToolCallID)
+	} else {
+		target.noteToolStarted(update.ToolCallID, toolName(update))
 	}
 	tool := &core.ToolEvent{
 		ID:      update.ToolCallID,
@@ -270,7 +401,8 @@ func (d *Driver) emitToolProgressOrCompleted(target *turn, update acp.Update, ev
 
 func (d *Driver) emitToolUpdate(target *turn, update acp.Update) {
 	status := strings.ToLower(strings.TrimSpace(update.Status))
-	if status == "completed" || status == "failed" || status == "error" {
+	if status == "completed" || status == "failed" || status == "error" || status == "cancelled" || status == "canceled" {
+		target.noteToolFinished(update.ToolCallID)
 		tool := &core.ToolEvent{
 			ID:      update.ToolCallID,
 			Name:    toolName(update),
@@ -349,6 +481,7 @@ func (d *Driver) onTerminal(err error) {
 	d.mu.Unlock()
 	for _, target := range turns {
 		target.gate.Lock()
+		target.settleOpenTools("failed", true)
 		target.markClosed()
 		target.queue.Finish(wrapped)
 		target.gate.Unlock()

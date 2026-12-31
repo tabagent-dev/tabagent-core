@@ -67,6 +67,7 @@ func New(cfg Config) *Driver {
 				core.FeatureUsageQuota,
 			},
 			RuntimePrerequisites: []string{"Antigravity CLI"},
+			ReplayDrainTimeout:   20 * time.Second,
 		}),
 		usage: usageConfig{
 			binary:  binary,

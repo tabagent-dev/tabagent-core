@@ -142,6 +142,15 @@ func (s *grokStub) notify(method string, params any) {
 	s.writeMessage(stubNotification{JSONRPC: "2.0", Method: method, Params: params})
 }
 
+func (s *grokStub) requireAuth(msg stubMessage) bool {
+	mode := strings.TrimSpace(os.Getenv("GO_WANT_ACP_STUB_AUTH_REQUIRED"))
+	if mode == "" || (mode != "all" && mode != msg.Method) {
+		return false
+	}
+	s.respondError(msg.ID, -32000, "Authentication required: please sign in or configure a model first.")
+	return true
+}
+
 func (s *grokStub) requestID() json.RawMessage {
 	s.nextReqID++
 	return json.RawMessage(strconv.Itoa(7000 + s.nextReqID))
@@ -163,6 +172,9 @@ func (s *grokStub) handle(msg stubMessage) {
 			delete(s.pendingCancels, sessionID)
 			cancel()
 		}
+		return
+	}
+	if s.requireAuth(msg) {
 		return
 	}
 	switch msg.Method {

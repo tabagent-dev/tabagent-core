@@ -27,7 +27,7 @@
 |  Independent Driver Packages (import only what you need)              |
 |  driver/codex  driver/opencode  driver/claude  driver/grok            |
 |  driver/antigravity  driver/cursor  driver/pi  driver/qwen            |
-|  driver/kimi  driver/minimax                                          |
+|  driver/kimi  driver/minimax  driver/goose  driver/mimo               |
 +-------------------+-------------------------------+-------------------+
                     |                               |
                     v                               v
@@ -42,7 +42,7 @@
 
 ## 驅動支援矩陣
 
-全部 10 家獨立驅動合入前皆須通過完整 `conformance` 契約測試套件驗證。
+全部 12 家獨立驅動合入前皆須通過完整 `conformance` 契約測試套件驗證。
 
 | 驅動 | 底層協議族 | 核心層 | 目錄與歷史 | 模型與設定 | 執行前提 | 狀態 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -56,6 +56,8 @@
 | `qwen` | ACP (`qwen --acp`) | 完整支援 | 支援 | 支援 | 純 Go + Qwen Code CLI (Node.js >= 22.0.0) | 已可用 |
 | `kimi` | ACP (`kimi acp`) | 完整支援 | 支援 | 支援 | 純 Go + Kimi Code CLI v2 | 已可用 |
 | `minimax` | ACP (`mcode acp --no-ptc`) | 完整支援 | 支援 | 支援 | 純 Go + MiniMax Code CLI (Node.js >= 22.19) | 已可用 |
+| `goose` | ACP (`goose-acp`) | 完整支援 | 支援 | 支援 | 純 Go + Goose CLI (`goose-acp`, Linux glibc >= 2.28) | 已可用 |
+| `mimo` | ACP (`mimo acp --pure`) | 完整支援 | 支援 | 支援 | 純 Go + MiMo Code CLI (`mimo`) | 已可用 |
 
 原生執行時不支援的可選能力一律回傳包裝 `core.ErrUnsupported` 的結構化錯誤，嚴禁靜默降級或偽造終態。詳見英文 [ADR-0002](docs/adr/0002-error-contract-and-capability-declarations.md)。
 

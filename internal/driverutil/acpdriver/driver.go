@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +34,32 @@ type Config struct {
 	// ExplicitSessionConfig enables per-session configOptions seeding and
 	// explicit session/set_config_option application before prompts.
 	ExplicitSessionConfig bool
+	// AuthError optionally classifies runtime-specific authentication errors in
+	// addition to the standard ACP authentication-required RPC error.
+	AuthError func(error) bool
+	// ValidateWorkDir optionally validates a session working directory before
+	// launching a session.
+	ValidateWorkDir func(string) error
+	// ReplayDrainTimeout bounds how long cold history replay waits for updates.
+	// The default is two seconds.
+	ReplayDrainTimeout time.Duration
+	// ReplayUpdateFilter drops matching updates from cold session replay.
+	ReplayUpdateFilter func(acp.Update) bool
+	// UseSetModel selects session/set_model instead of session/set_config_option
+	// when applying an explicit model change.
+	UseSetModel bool
+	// EffortConfigID overrides the native config option identifier used to apply
+	// reasoning effort. The default is "reasoning_effort".
+	EffortConfigID string
+	// NoPromptOptions omits model and effort fields from session/prompt params
+	// when the runtime only accepts them through explicit session config calls.
+	NoPromptOptions bool
+	// BeforePrompt and AfterPrompt optionally observe or adjust one prompt turn.
+	BeforePrompt func(ctx context.Context, req core.SendRequest) (any, error)
+	AfterPrompt  func(ctx context.Context, req core.SendRequest, result acp.PromptResult, state any, cancelRequested bool) (acp.PromptResult, error)
+	// CancelFallbackTimeout bounds how long turn cancellation retries before
+	// force-converging the local turn state. The default is five seconds.
+	CancelFallbackTimeout time.Duration
 }
 
 // Driver implements core.Driver and the optional ports for an ACP runtime.
@@ -142,19 +169,11 @@ func (d *Driver) Start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return driverutil.OperationError(d.cfg.Name, "Start", core.KindUnavailable, err)
 	}
-	d.mu.Lock()
-	if d.closed {
-		d.mu.Unlock()
-		return core.WrapError(core.ErrDriverClosed, core.KindUnavailable, d.cfg.Name, "Start")
+	alreadyStarted, err := d.prepareStart()
+	if err != nil || alreadyStarted {
+		return err
 	}
-	if d.started {
-		d.mu.Unlock()
-		return nil
-	}
-	opCtx, opCancel := context.WithCancel(context.Background())
-	d.opCtx = opCtx
-	d.opCancel = opCancel
-	d.mu.Unlock()
+	opCtx := d.opCtx
 
 	startCtx, stopStart := driverutil.LinkContext(ctx, opCtx)
 	defer stopStart()
@@ -209,16 +228,115 @@ func (d *Driver) Start(ctx context.Context) error {
 	return nil
 }
 
+func (d *Driver) prepareStart() (bool, error) {
+	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return false, core.WrapError(core.ErrDriverClosed, core.KindUnavailable, d.cfg.Name, "Start")
+	}
+	if d.started {
+		d.mu.Unlock()
+		return true, nil
+	}
+	d.mu.Unlock()
+	if d.cfg.ValidateWorkDir != nil && strings.TrimSpace(d.cfg.WorkDir) != "" {
+		if err := d.cfg.ValidateWorkDir(d.cfg.WorkDir); err != nil {
+			return false, driverutil.OperationError(d.cfg.Name, "Start", core.KindNativeRejection, err)
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return false, core.WrapError(core.ErrDriverClosed, core.KindUnavailable, d.cfg.Name, "Start")
+	}
+	if d.started {
+		return true, nil
+	}
+	opCtx, opCancel := context.WithCancel(context.Background())
+	d.opCtx = opCtx
+	d.opCancel = opCancel
+	return false, nil
+}
+
 func (d *Driver) startFailure(tr *jsonrpc.Transport, proc *process.ManagedProcess, cause error) error {
 	closed := d.isClosed()
 	d.rollbackStart(tr, proc)
 	if closed {
 		return core.WrapError(core.ErrDriverClosed, core.KindUnavailable, d.cfg.Name, "Start")
 	}
-	if acp.IsAuthenticationRequired(cause) {
+	if d.isAuthRequired(cause) {
 		return driverutil.AuthenticationRequiredError(d.cfg.Name, "Start", cause)
 	}
 	return driverutil.TerminalError(d.cfg.Name, "Start", cause)
+}
+
+func (d *Driver) isAuthRequired(err error) bool {
+	if err == nil {
+		return false
+	}
+	if d.cfg.AuthError != nil && d.cfg.AuthError(err) {
+		return true
+	}
+	return acp.IsAuthenticationRequired(err)
+}
+
+func (d *Driver) acpError(operation string, err error) error {
+	if d.isAuthRequired(err) {
+		return driverutil.AuthenticationRequiredError(d.cfg.Name, operation, err)
+	}
+	return driverutil.OperationError(d.cfg.Name, operation, core.KindNativeFailure, err)
+}
+
+func (d *Driver) settingsUpdateError(operation string, err error) error {
+	if d.isAuthRequired(err) {
+		return driverutil.AuthenticationRequiredError(d.cfg.Name, operation, err)
+	}
+	kind := core.KindNativeFailure
+	var rpcErr *jsonrpc.RPCError
+	if errors.As(err, &rpcErr) {
+		kind = core.KindNativeRejection
+	}
+	return driverutil.OperationError(d.cfg.Name, operation, kind, err)
+}
+
+func (d *Driver) replayDrainTimeout() time.Duration {
+	if d.cfg.ReplayDrainTimeout > 0 {
+		return d.cfg.ReplayDrainTimeout
+	}
+	return 2 * time.Second
+}
+
+func (d *Driver) cancelFallbackTimeout() time.Duration {
+	if d.cfg.CancelFallbackTimeout > 0 {
+		return d.cfg.CancelFallbackTimeout
+	}
+	return 5 * time.Second
+}
+
+// CallExtension invokes an ACP extension method with standard state and error
+// classification.
+func (d *Driver) CallExtension(ctx context.Context, operation, method string, params any, out any) error {
+	if err := d.StateError(operation); err != nil {
+		return err
+	}
+	client := d.currentClient()
+	if client == nil {
+		return core.WrapError(core.ErrDriverNotStarted, core.KindUnavailable, d.cfg.Name, operation)
+	}
+	if err := client.Call(ctx, method, params, out); err != nil {
+		if d.isAuthRequired(err) {
+			return driverutil.AuthenticationRequiredError(d.cfg.Name, operation, err)
+		}
+		if acp.IsSessionNotFound(err) {
+			return driverutil.NotFoundError(d.cfg.Name, operation, core.ErrSessionNotFound, err)
+		}
+		var rpcErr *jsonrpc.RPCError
+		if errors.As(err, &rpcErr) {
+			return driverutil.OperationError(d.cfg.Name, operation, core.KindNativeRejection, err)
+		}
+		return driverutil.OperationError(d.cfg.Name, operation, core.KindNativeFailure, err)
+	}
+	return nil
 }
 
 func (d *Driver) rollbackStart(tr *jsonrpc.Transport, proc *process.ManagedProcess) {
@@ -261,6 +379,7 @@ func (d *Driver) Close(ctx context.Context) error {
 	d.started = false
 	tr := d.tr
 	proc := d.proc
+	client := d.client
 	opCancel := d.opCancel
 	d.opCtx = nil
 	d.opCancel = nil
@@ -283,6 +402,9 @@ func (d *Driver) Close(ctx context.Context) error {
 		_ = target.queue.Close()
 	}
 	var firstErr error
+	if client != nil {
+		client.ClearAllPendingPermissions()
+	}
 	if tr != nil {
 		if err := tr.Close(); err != nil && !errors.Is(err, jsonrpc.ErrClosed) {
 			firstErr = err
@@ -330,17 +452,27 @@ func (d *Driver) CreateSession(ctx context.Context, req core.CreateSessionReques
 	if err := d.stateError("CreateSession"); err != nil {
 		return core.Session{}, err
 	}
+	if d.cfg.ValidateWorkDir != nil {
+		dir := strings.TrimSpace(req.WorkDir)
+		if dir == "" {
+			dir = strings.TrimSpace(d.cfg.WorkDir)
+		}
+		if err := d.cfg.ValidateWorkDir(dir); err != nil {
+			return core.Session{}, driverutil.OperationError(d.cfg.Name, "CreateSession", core.KindNativeRejection, err)
+		}
+	}
 	options := d.createSessionOptions(req)
 	client := d.currentClient()
 	result, err := client.NewSessionWithOptions(ctx, req.WorkDir, options)
 	if err != nil {
-		return core.Session{}, driverutil.ACPError(d.cfg.Name, "CreateSession", err)
+		return core.Session{}, d.acpError("CreateSession", err)
 	}
 	if result.SessionID == "" {
 		return core.Session{}, driverutil.OperationError(d.cfg.Name, "CreateSession", core.KindInternal, errors.New("empty acp session id"))
 	}
 	d.recordSessionCache(result)
 	d.seedSessionConfig(result.SessionID, result.ConfigOptions)
+	d.markModelSync(result.SessionID)
 	model := req.Model
 	if model == "" {
 		model = optionString(options, "model")
@@ -410,13 +542,21 @@ func (d *Driver) ResumeSession(ctx context.Context, req core.ResumeSessionReques
 	if err := d.stateError("ResumeSession"); err != nil {
 		return core.Session{}, err
 	}
+	if d.cfg.ValidateWorkDir != nil && strings.TrimSpace(req.WorkDir) != "" {
+		if err := d.cfg.ValidateWorkDir(req.WorkDir); err != nil {
+			return core.Session{}, driverutil.OperationError(d.cfg.Name, "ResumeSession", core.KindNativeRejection, err)
+		}
+	}
 	client := d.currentClient()
 	result, err := client.LoadSession(ctx, req.SessionID, req.WorkDir)
 	if err != nil {
+		if d.isAuthRequired(err) {
+			return core.Session{}, driverutil.AuthenticationRequiredError(d.cfg.Name, "ResumeSession", err)
+		}
 		if acp.IsSessionNotFound(err) {
 			return core.Session{}, driverutil.NotFoundError(d.cfg.Name, "ResumeSession", core.ErrSessionNotFound, err)
 		}
-		return core.Session{}, driverutil.ACPError(d.cfg.Name, "ResumeSession", err)
+		return core.Session{}, d.acpError("ResumeSession", err)
 	}
 	d.recordSessionCache(result)
 	sessionID := result.SessionID
@@ -424,6 +564,7 @@ func (d *Driver) ResumeSession(ctx context.Context, req core.ResumeSessionReques
 		sessionID = req.SessionID
 	}
 	d.seedSessionConfig(sessionID, result.ConfigOptions)
+	d.markModelSync(sessionID)
 	d.mu.Lock()
 	session, ok := d.sessions[sessionID]
 	if !ok {
@@ -456,6 +597,10 @@ func (d *Driver) Send(ctx context.Context, req core.SendRequest) (core.Stream, e
 	if err := d.applySendSessionConfig(ctx, client, req, options); err != nil {
 		return nil, err
 	}
+	promptOptions := options
+	if d.cfg.NoPromptOptions {
+		promptOptions = nil
+	}
 	d.mu.Lock()
 	if err := d.sendLockedError(req); err != nil {
 		d.mu.Unlock()
@@ -471,11 +616,13 @@ func (d *Driver) Send(ctx context.Context, req core.SendRequest) (core.Stream, e
 	client = d.client
 	d.mu.Unlock()
 
+	turnCtx, turnCancel := context.WithCancel(opCtx)
+	target.setCancel(turnCancel)
 	target.emitEvent(core.EventTurnStarted, nil)
 	ready := make(chan struct{})
 	var readyOnce sync.Once
 	signalReady := func() { readyOnce.Do(func() { close(ready) }) }
-	go d.runPrompt(client, target, opCtx, req.Prompt, options, signalReady)
+	go d.runPrompt(client, target, turnCtx, turnCancel, req, promptOptions, signalReady)
 	<-ready
 	return &acpStream{driver: d, turn: target}, nil
 }
@@ -548,9 +695,11 @@ func (d *Driver) CancelTurn(ctx context.Context, sessionID, turnID string) error
 		return core.WrapError(core.ErrTurnNotActive, core.KindNativeRejection, d.cfg.Name, "CancelTurn")
 	}
 	d.mu.Unlock()
+	target.setCancelRequested()
 	if err := client.Cancel(ctx, sessionID); err != nil {
 		return driverutil.OperationError(d.cfg.Name, "CancelTurn", core.KindUnavailable, err)
 	}
+	client.ClearPendingPermissions(sessionID)
 	go d.retryCancel(orderCancelContext(ctx, d.opCtx), client, sessionID, turnID)
 	return nil
 }
@@ -568,13 +717,14 @@ func orderCancelContext(ctx, opCtx context.Context) context.Context {
 func (d *Driver) retryCancel(ctx context.Context, client *acp.Client, sessionID, turnID string) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
-	timeout := time.NewTimer(3 * time.Second)
-	defer timeout.Stop()
+	fallback := time.NewTimer(d.cancelFallbackTimeout())
+	defer fallback.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-timeout.C:
+		case <-fallback.C:
+			d.forceCancelTurn(sessionID, turnID)
 			return
 		case <-ticker.C:
 			d.mu.Lock()
@@ -588,6 +738,27 @@ func (d *Driver) retryCancel(ctx context.Context, client *acp.Client, sessionID,
 			cancel()
 		}
 	}
+}
+
+func (d *Driver) forceCancelTurn(sessionID, turnID string) {
+	d.mu.Lock()
+	target, active := d.active[turnID]
+	if !active || target == nil || target.sessionID != sessionID {
+		d.mu.Unlock()
+		return
+	}
+	client := d.client
+	d.mu.Unlock()
+	if client != nil {
+		client.ClearPendingPermissions(sessionID)
+	}
+	target.gate.Lock()
+	target.settleOpenTools("cancelled", false)
+	target.emitTerminal(core.EventTurnCancelled, "", nil)
+	d.detachTurn(target)
+	target.queue.Finish(nil)
+	target.cancelContext()
+	target.gate.Unlock()
 }
 
 // AnswerApproval resolves a pending session/request_permission strictly using
@@ -634,10 +805,12 @@ func (d *Driver) closeStream(target *turn) error {
 	if !alreadyTerminal {
 		client := d.currentClient()
 		if client != nil {
+			client.ClearPendingPermissions(target.sessionID)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			_ = client.Cancel(ctx, target.sessionID)
 			cancel()
 		}
 	}
+	target.cancelContext()
 	return nil
 }

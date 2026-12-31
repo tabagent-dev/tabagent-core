@@ -7,7 +7,7 @@ export HOME=/run/creds/home
 CREDS_HOME="$HOME"
 mkdir -p /run/creds/home /run/creds/codex /run/creds/opencode /run/creds/xdg/opencode \
   /run/creds/grok /run/creds/cursor /run/creds/antigravity /run/creds/pi /run/creds/claude \
-  /run/creds/qwen /run/creds/kimi /run/creds/minimax \
+  /run/creds/qwen /run/creds/kimi /run/creds/minimax /run/creds/goose /run/creds/mimo \
   /tmp/reports /tmp/work
 chmod 700 /run/creds /run/creds/home
 
@@ -348,6 +348,86 @@ EOF
     fi
     export MCODE_OFFLINE=1
     export MCODE_DISABLE_TELEMETRY=1
+    ;;
+  goose)
+    export GOOSE_PATH_ROOT=/run/creds/goose
+    mkdir -p "$GOOSE_PATH_ROOT/config" "$GOOSE_PATH_ROOT/data" "$GOOSE_PATH_ROOT/state" "$GOOSE_PATH_ROOT/.agents"
+    chmod 700 "$GOOSE_PATH_ROOT" "$GOOSE_PATH_ROOT/config" "$GOOSE_PATH_ROOT/data" "$GOOSE_PATH_ROOT/state" "$GOOSE_PATH_ROOT/.agents"
+    goose_key=""
+    if [ -s /run/creds/opencode_go_api_key.txt ]; then
+      goose_key="$(read_secret_file /run/creds/opencode_go_api_key.txt)"
+    fi
+    cat > "$GOOSE_PATH_ROOT/config/config.yaml" <<EOF
+GOOSE_PROVIDER: opencode_go
+GOOSE_MODEL: deepseek-v4.1-flash
+GOOSE_DISABLE_KEYRING: true
+GOOSE_TELEMETRY_ENABLED: false
+GOOSE_DISABLE_SESSION_NAMING: true
+GOOSE_MODE: approve
+slash_commands: []
+extensions:
+  todo:
+    enabled: true
+    type: platform
+    name: todo
+EOF
+    chmod 600 "$GOOSE_PATH_ROOT/config/config.yaml"
+    if [ -n "$goose_key" ]; then
+      cat > "$GOOSE_PATH_ROOT/config/secrets.yaml" <<EOF
+OPENCODE_API_KEY: "$goose_key"
+EOF
+      chmod 600 "$GOOSE_PATH_ROOT/config/secrets.yaml"
+      unset goose_key
+    fi
+    export GOOSE_DISABLE_KEYRING=true
+    export GOOSE_TELEMETRY_OFF=1
+    export GOOSE_DISABLE_SESSION_NAMING=true
+    export GOOSE_MODE=approve
+    ;;
+  mimo)
+    export MIMOCODE_HOME=/run/creds/mimo
+    mkdir -p "$MIMOCODE_HOME/config" "$MIMOCODE_HOME/data" "$MIMOCODE_HOME/cache" "$MIMOCODE_HOME/state"
+    chmod 700 "$MIMOCODE_HOME" "$MIMOCODE_HOME/config" "$MIMOCODE_HOME/data" "$MIMOCODE_HOME/cache" "$MIMOCODE_HOME/state"
+    mimo_key=""
+    if [ -s /run/creds/opencode_go_api_key.txt ]; then
+      mimo_key="$(read_secret_file /run/creds/opencode_go_api_key.txt)"
+    fi
+    cat > "$MIMOCODE_HOME/config/mimocode.json" <<EOF
+{
+  "model": "opencode-go/mimo-v2.6-flash",
+  "provider": {
+    "opencode-go": {
+      "name": "OpenCode Go",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "https://opencode.ai/zen/go/v1",
+        "apiKey": "{file:/run/creds/opencode_go_api_key.txt}"
+      },
+      "models": {
+        "mimo-v2.6-flash": {
+          "name": "mimo-v2.6-flash",
+          "limit": {"context": 262144, "output": 32768}
+        }
+      }
+    }
+  }
+}
+EOF
+    chmod 600 "$MIMOCODE_HOME/config/mimocode.json"
+    if [ -n "$mimo_key" ]; then
+      cat > "$MIMOCODE_HOME/data/auth.json" <<EOF
+{"opencode-go": {"type": "api", "key": "$mimo_key"}}
+EOF
+      chmod 600 "$MIMOCODE_HOME/data/auth.json"
+      unset mimo_key
+    fi
+    export MIMOCODE_DISABLE_AUTOUPDATE=1
+    export MIMOCODE_ENABLE_ANALYSIS=false
+    export MIMOCODE_ENABLE_QUESTION_TOOL=false
+    export MIMOCODE_MCP_TOOL_SEARCH=0
+    export MIMOCODE_DISABLE_CLAUDE_CODE=1
+    export MIMOCODE_DISABLE_LSP_DOWNLOAD=1
+    export MIMOCODE_DISABLE_PROVIDER_ENV=1
     ;;
 esac
 

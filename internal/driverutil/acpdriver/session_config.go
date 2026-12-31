@@ -5,13 +5,13 @@ import (
 	"strings"
 
 	"github.com/tabagent-dev/tabagent-core/core"
-	"github.com/tabagent-dev/tabagent-core/internal/driverutil"
 	"github.com/tabagent-dev/tabagent-core/internal/transport/acp"
 )
 
 type sessionConfigState struct {
-	model  string
-	effort string
+	model          string
+	effort         string
+	needsModelSync bool
 }
 
 func extractConfigOptionValues(options []acp.ConfigOption) (model, effort string) {
@@ -23,7 +23,7 @@ func extractConfigOptionValues(options []acp.ConfigOption) (model, effort string
 		if option.ID == "model" || option.Category == "model" {
 			model = value
 		}
-		if option.ID == "reasoning_effort" || option.Category == "thought_level" {
+		if option.ID == "reasoning_effort" || option.ID == "thinking_effort" || option.Category == "thought_level" || option.Category == "reasoning" {
 			effort = value
 		}
 	}
@@ -62,30 +62,76 @@ func (d *Driver) applySendSessionConfig(ctx context.Context, client *acp.Client,
 	d.mu.Lock()
 	current := d.sessionConfig[req.SessionID]
 	d.mu.Unlock()
-	applyModel := targetModel != "" && targetModel != current.model
+	applyModel := targetModel != "" && (targetModel != current.model || current.needsModelSync)
 	applyEffort := targetEffort != "" && targetEffort != current.effort
 	if !applyModel && !applyEffort {
 		return nil
 	}
+	if err := d.applyConfigSelection(ctx, client, req.SessionID, targetModel, targetEffort, applyModel, applyEffort); err != nil {
+		return err
+	}
+	d.recordSessionConfig(req.SessionID, targetModel, targetEffort, applyModel, applyEffort)
+	return nil
+}
+
+func (d *Driver) applyConfigSelection(ctx context.Context, client *acp.Client, sessionID, targetModel, targetEffort string, applyModel, applyEffort bool) error {
 	if applyModel {
-		if _, err := client.SetConfigOption(ctx, req.SessionID, "model", targetModel); err != nil {
-			return driverutil.SettingsUpdateError(d.cfg.Name, "Send", err)
+		if err := d.applyModelChange(ctx, client, sessionID, targetModel); err != nil {
+			return err
 		}
 	}
-	if applyEffort {
-		if _, err := client.SetConfigOption(ctx, req.SessionID, "reasoning_effort", targetEffort); err != nil {
-			return driverutil.SettingsUpdateError(d.cfg.Name, "Send", err)
-		}
+	if !applyEffort {
+		return nil
 	}
+	if _, err := client.SetConfigOption(ctx, sessionID, d.effortConfigID(), targetEffort); err != nil {
+		return d.settingsUpdateError("Send", err)
+	}
+	return nil
+}
+
+func (d *Driver) recordSessionConfig(sessionID, targetModel, targetEffort string, applyModel, applyEffort bool) {
 	d.mu.Lock()
-	updated := d.sessionConfig[req.SessionID]
+	defer d.mu.Unlock()
+	updated := d.sessionConfig[sessionID]
 	if applyModel {
 		updated.model = targetModel
+		updated.needsModelSync = false
 	}
 	if applyEffort {
 		updated.effort = targetEffort
 	}
-	d.sessionConfig[req.SessionID] = updated
-	d.mu.Unlock()
+	d.sessionConfig[sessionID] = updated
+}
+
+func (d *Driver) applyModelChange(ctx context.Context, client *acp.Client, sessionID, model string) error {
+	if d.cfg.UseSetModel {
+		if err := client.SetModel(ctx, sessionID, model); err != nil {
+			return d.settingsUpdateError("Send", err)
+		}
+		return nil
+	}
+	if _, err := client.SetConfigOption(ctx, sessionID, "model", model); err != nil {
+		return d.settingsUpdateError("Send", err)
+	}
 	return nil
+}
+
+// markModelSync requests one explicit model synchronization before the next
+// prompt for sessionID when the runtime uses session/set_model.
+func (d *Driver) markModelSync(sessionID string) {
+	if !d.cfg.UseSetModel || sessionID == "" {
+		return
+	}
+	d.mu.Lock()
+	state := d.sessionConfig[sessionID]
+	state.needsModelSync = true
+	d.sessionConfig[sessionID] = state
+	d.mu.Unlock()
+}
+
+func (d *Driver) effortConfigID() string {
+	if strings.TrimSpace(d.cfg.EffortConfigID) != "" {
+		return strings.TrimSpace(d.cfg.EffortConfigID)
+	}
+	return "reasoning_effort"
 }

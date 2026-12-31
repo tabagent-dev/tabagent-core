@@ -162,6 +162,9 @@ func (d *Driver) runPrompt(client *acp.Client, target *turn, ctx context.Context
 }
 
 func promptError(err error) error {
+	if acp.IsAuthenticationRequired(err) {
+		return driverutil.AuthenticationRequiredError(driverName, "stream.Next", err)
+	}
 	var rpcErr *jsonrpc.RPCError
 	if errors.As(err, &rpcErr) {
 		return driverutil.OperationError(driverName, "stream.Next", core.KindNativeFailure, err)

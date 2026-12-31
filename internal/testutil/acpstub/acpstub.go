@@ -15,6 +15,7 @@ import (
 type rpcError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
+	Data    any    `json:"data,omitempty"`
 }
 
 type message struct {
@@ -170,6 +171,10 @@ func (s *stub) respondError(id json.RawMessage, code int, text string) {
 	s.writeMessage(errorFrame{JSONRPC: "2.0", ID: id, Error: rpcError{Code: code, Message: text}})
 }
 
+func (s *stub) respondErrorData(id json.RawMessage, code int, text string, data any) {
+	s.writeMessage(errorFrame{JSONRPC: "2.0", ID: id, Error: rpcError{Code: code, Message: text, Data: data}})
+}
+
 func (s *stub) notify(method string, params any) {
 	s.writeMessage(notificationFrame{JSONRPC: "2.0", Method: method, Params: params})
 }
@@ -223,6 +228,9 @@ func (s *stub) handleResponse(msg message) {
 }
 
 func (s *stub) handleCancel(msg message) {
+	if os.Getenv("GO_WANT_ACP_STUB_IGNORE_CANCEL") == "1" {
+		return
+	}
 	params := decodeObj(msg.Params)
 	sessionID := stringField(params, "sessionId")
 	cancel, ok := s.pendingCancels[sessionID]
@@ -234,6 +242,16 @@ func (s *stub) handleCancel(msg message) {
 }
 
 func (s *stub) requireAuthentication(msg message) bool {
+	if mode := strings.TrimSpace(os.Getenv("GO_WANT_ACP_STUB_CONFIG_MISSING")); mode != "" && (mode == "all" || mode == msg.Method) {
+		text := "Configuration value not found: OPENCODE_API_KEY"
+		s.respondErrorData(msg.ID, -32603, text, text)
+		return true
+	}
+	if mode := strings.TrimSpace(os.Getenv("GO_WANT_ACP_STUB_CONFIG_MISSING_MODEL")); mode != "" && (mode == "all" || mode == msg.Method) {
+		text := "Configuration value not found: GOOSE_MODEL"
+		s.respondErrorData(msg.ID, -32603, text, text)
+		return true
+	}
 	mode := strings.TrimSpace(os.Getenv("GO_WANT_ACP_STUB_AUTH_REQUIRED"))
 	if mode == "" {
 		return false
@@ -262,8 +280,16 @@ func (s *stub) handleMethod(msg message) {
 		s.handleSessionPrompt(msg)
 	case "session/set_config_option":
 		s.handleSetConfigOption(msg)
+	case "session/set_model":
+		s.handleSetModel(msg)
 	case "session/set_mode":
 		s.handleSetMode(msg)
+	case "_goose/unstable/session/rename":
+		s.handleGooseRename(msg)
+	case "_goose/unstable/session/archive":
+		s.handleGooseArchive(msg, true)
+	case "_goose/unstable/session/unarchive":
+		s.handleGooseArchive(msg, false)
 	case "_x.ai/session/updates":
 		if os.Getenv("GO_WANT_ACP_STUB_NO_SESSION_UPDATES") == "1" {
 			s.respondError(msg.ID, -32601, "method not found")
@@ -434,6 +460,14 @@ func (s *stub) handleSessionLoad(msg message) {
 	if len(entry.ConfigOptions) > 0 {
 		result["configOptions"] = entry.ConfigOptions
 	}
+	if os.Getenv("GO_WANT_ACP_STUB_LOAD_UPDATES") == "1" {
+		s.emitUpdate(entry.ID, map[string]any{
+			"sessionUpdate": "user_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "<system-reminder>injected</system-reminder>"},
+			"synthetic":     true,
+		})
+		s.emitMessageUpdate(entry.ID, "replayed")
+	}
 	s.respond(msg.ID, result)
 }
 
@@ -485,6 +519,52 @@ func (s *stub) handleSetMode(msg message) {
 	s.respond(msg.ID, map[string]any{})
 }
 
+func (s *stub) handleSetModel(msg message) {
+	params := decodeObj(msg.Params)
+	sessionID := stringField(params, "sessionId")
+	modelID := stringField(params, "modelId")
+	s.logCall("session/set_model", map[string]any{"sessionId": sessionID, "modelId": modelID})
+	entry, ok := s.sessions[sessionID]
+	if !ok {
+		s.respondError(msg.ID, -32001, "session not found")
+		return
+	}
+	if entry.Metadata == nil {
+		entry.Metadata = map[string]string{}
+	}
+	entry.Metadata["model"] = modelID
+	s.respond(msg.ID, map[string]any{})
+}
+
+func (s *stub) handleGooseRename(msg message) {
+	params := decodeObj(msg.Params)
+	sessionID := stringField(params, "sessionId")
+	title := stringField(params, "title")
+	s.logCall("_goose/unstable/session/rename", map[string]any{"sessionId": sessionID, "title": title})
+	entry, ok := s.sessions[sessionID]
+	if !ok {
+		s.respondError(msg.ID, -32002, "session not found")
+		return
+	}
+	entry.Title = title
+	entry.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	s.respond(msg.ID, map[string]any{})
+}
+
+func (s *stub) handleGooseArchive(msg message, archived bool) {
+	params := decodeObj(msg.Params)
+	sessionID := stringField(params, "sessionId")
+	s.logCall(msg.Method, map[string]any{"sessionId": sessionID})
+	entry, ok := s.sessions[sessionID]
+	if !ok {
+		s.respondError(msg.ID, -32002, "session not found")
+		return
+	}
+	entry.Archived = archived
+	entry.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	s.respond(msg.ID, map[string]any{})
+}
+
 func promptText(raw json.RawMessage) string {
 	params := decodeObj(raw)
 	if prompt, ok := params["prompt"].(string); ok {
@@ -518,6 +598,9 @@ func optionSuffix(params map[string]any) string {
 func (s *stub) handleSessionPrompt(msg message) {
 	params := decodeObj(msg.Params)
 	sessionID := stringField(params, "sessionId")
+	if delay := intField(map[string]any{"v": os.Getenv("GO_WANT_ACP_STUB_PROMPT_DELAY_MS")}, "v", 0); delay > 0 {
+		time.Sleep(time.Duration(delay) * time.Millisecond)
+	}
 	entry, ok := s.sessions[sessionID]
 	if !ok {
 		s.respondError(msg.ID, -32001, "session not found")
@@ -539,6 +622,10 @@ func (s *stub) handleSessionPrompt(msg message) {
 			s.respond(msg.ID, map[string]any{"stopReason": "cancelled"})
 			s.recordTurn(sessionID, prompt, "cancelled", "")
 		}
+	case strings.Contains(lower, "unfinished tool"):
+		s.emitUpdate(sessionID, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "tool-open", "title": "shell", "kind": "execute", "status": "pending"})
+		s.respond(msg.ID, map[string]any{"stopReason": "end_turn"})
+		s.recordTurn(sessionID, prompt, "completed", "unfinished tool done")
 	case strings.Contains(lower, "tool"):
 		s.emitToolUpdates(sessionID)
 		s.respond(msg.ID, map[string]any{"stopReason": "end_turn"})
@@ -678,6 +765,9 @@ func (s *stub) handleSessionList(msg message) {
 			"archived":  entry.Archived,
 			"metadata":  entry.Metadata,
 		})
+	}
+	if maxPage := intField(map[string]any{"v": os.Getenv("GO_WANT_ACP_STUB_MAX_LIST_PAGE")}, "v", 0); maxPage > 0 && limit > maxPage {
+		limit = maxPage
 	}
 	page, next := paginate(items, cursor, limit)
 	s.respond(msg.ID, map[string]any{"sessions": page, "nextCursor": next})

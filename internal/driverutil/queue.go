@@ -148,7 +148,7 @@ func NotFoundError(driver, operation string, sentinel error, cause error) error 
 	if cause == nil {
 		return core.WrapError(sentinel, core.KindNativeRejection, driver, operation)
 	}
-	return core.WrapError(fmt.Errorf("%w: %v", sentinel, cause), core.KindNativeRejection, driver, operation)
+	return core.WrapError(fmt.Errorf("%w: %w", sentinel, cause), core.KindNativeRejection, driver, operation)
 }
 
 // LinkContext returns a context canceled when either primary or secondary is

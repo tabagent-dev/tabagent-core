@@ -24,7 +24,7 @@ usage() {
 Usage: scripts/docker-verify/run.sh [flags]
 
 Flags:
-  --driver <all|codex|opencode|grok|cursor|antigravity|pi|claude|qwen|kimi|minimax>
+  --driver <all|codex|opencode|grok|cursor|antigravity|pi|claude|qwen|kimi|minimax|goose|mimo>
   --platform <linux/arm64|linux/amd64>
   --cred-dir <dir>      read-only credential directory (default: ~/.config/tabagent-core)
   --bin-dir <dir>       optional read-only host directory containing agent CLIs
@@ -55,6 +55,8 @@ model_for_driver() {
     qwen) echo "qwen3.8-flash" ;;
     kimi) echo "kimi-k3.2-flash" ;;
     minimax) echo "custom_provider:opencode-go/minimax-m3.1-flash" ;;
+    goose) echo "deepseek-v4.1-flash" ;;
+    mimo) echo "opencode-go/mimo-v2.6-flash" ;;
   esac
 }
 
@@ -64,6 +66,8 @@ effort_for_driver() {
     opencode|pi) echo "high" ;;
     kimi) echo "low" ;;
     cursor) echo "" ;;
+    goose) echo "high" ;;
+    mimo) echo "" ;;
   esac
 }
 
@@ -98,6 +102,12 @@ cred_files_for_driver() {
       ;;
     minimax)
       echo "opencode_go_api_key.txt:opencode_go_api_key.txt minimax/config.yaml:${CREDS_HOME}/.minimax/config.yaml minimax_config.yaml:${CREDS_HOME}/.minimax/config.yaml"
+      ;;
+    goose)
+      echo "opencode_go_api_key.txt:opencode_go_api_key.txt"
+      ;;
+    mimo)
+      echo "opencode_go_api_key.txt:opencode_go_api_key.txt"
       ;;
   esac
 }
@@ -207,7 +217,7 @@ PLATFORM="${PLATFORM:-$(detect_platform)}"
 CRED_DIR="${CRED_DIR:-$HOME/.config/tabagent-core}"
 
 case "$DRIVER" in
-  all|codex|opencode|grok|cursor|antigravity|pi|claude|qwen|kimi|minimax) ;;
+  all|codex|opencode|grok|cursor|antigravity|pi|claude|qwen|kimi|minimax|goose|mimo) ;;
   *)
     echo "unsupported driver: $DRIVER" >&2
     exit 2
@@ -246,7 +256,7 @@ if [ -n "$CACHE_DIR" ]; then
 fi
 
 if [ "$DRIVER" = "all" ]; then
-  DRIVERS="codex opencode grok cursor antigravity pi claude qwen kimi minimax"
+  DRIVERS="codex opencode grok cursor antigravity pi claude qwen kimi minimax goose mimo"
 else
   DRIVERS="$DRIVER"
 fi
@@ -340,7 +350,7 @@ for name in $DRIVERS; do
     run_args+=(-e "REPORT_PATH=/tmp/reports/$name.json")
   fi
 
-  for key in OPENAI_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN XAI_API_KEY GEMINI_API_KEY GOOGLE_API_KEY CURSOR_API_KEY OPENCODE_API_KEY PI_API_KEY QWEN_API_KEY KIMI_API_KEY MINIMAX_API_KEY TABAGENT_CLAUDE_MODELS_JSON TABAGENT_CLAUDE_BASE_URL TABAGENT_INSTALL_PI_HOOK TABAGENT_INSTALL_GROK_HOOK TABAGENT_INSTALL_CURSOR_HOOK TABAGENT_INSTALL_ANTIGRAVITY_HOOK TABAGENT_INSTALL_QWEN_HOOK TABAGENT_INSTALL_KIMI_HOOK TABAGENT_INSTALL_MINIMAX_HOOK; do
+  for key in OPENAI_API_KEY ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN XAI_API_KEY GEMINI_API_KEY GOOGLE_API_KEY CURSOR_API_KEY OPENCODE_API_KEY PI_API_KEY QWEN_API_KEY KIMI_API_KEY MINIMAX_API_KEY TABAGENT_CLAUDE_MODELS_JSON TABAGENT_CLAUDE_BASE_URL TABAGENT_INSTALL_PI_HOOK TABAGENT_INSTALL_GROK_HOOK TABAGENT_INSTALL_CURSOR_HOOK TABAGENT_INSTALL_ANTIGRAVITY_HOOK TABAGENT_INSTALL_QWEN_HOOK TABAGENT_INSTALL_KIMI_HOOK TABAGENT_INSTALL_MINIMAX_HOOK TABAGENT_INSTALL_GOOSE_HOOK TABAGENT_INSTALL_MIMO_HOOK; do
     if [ -n "${!key:-}" ]; then
       run_args+=(-e "$key")
     fi

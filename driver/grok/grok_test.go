@@ -9,6 +9,7 @@ import (
 
 	"github.com/tabagent-dev/tabagent-core/conformance"
 	"github.com/tabagent-dev/tabagent-core/core"
+	"github.com/tabagent-dev/tabagent-core/internal/transport/jsonrpc"
 	"github.com/tabagent-dev/tabagent-core/port"
 	"github.com/tabagent-dev/tabagent-core/runtime/process"
 )
@@ -277,4 +278,67 @@ func TestGrokMalformedAndCrashFaults(t *testing.T) {
 	if !errors.As(err, &exitErr) {
 		t.Fatalf("expected process.ExitError in chain, got %T %v", err, err)
 	}
+}
+
+func assertGrokAuthError(t *testing.T, err error, operation string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("%s: expected authentication error", operation)
+	}
+	if !errors.Is(err, core.KindAuthRequired) || !errors.Is(err, core.ErrAuthenticationRequired) {
+		t.Fatalf("%s: expected auth-required classification, got %v", operation, err)
+	}
+	var rpcErr *jsonrpc.RPCError
+	if !errors.As(err, &rpcErr) || rpcErr.Code != -32000 {
+		t.Fatalf("%s: expected wrapped RPCError(-32000), got %v", operation, err)
+	}
+}
+
+func TestGrokAuthenticationClassification(t *testing.T) {
+	t.Run("start", func(t *testing.T) {
+		t.Setenv("GO_WANT_ACP_STUB_AUTH_REQUIRED", "initialize")
+		drv := New(stubConfig())
+		t.Cleanup(func() { _ = drv.Close(context.Background()) })
+		assertGrokAuthError(t, drv.Start(context.Background()), "Start")
+	})
+	t.Run("create session", func(t *testing.T) {
+		t.Setenv("GO_WANT_ACP_STUB_AUTH_REQUIRED", "session/new")
+		drv := startDriverForTest(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		_, err := drv.CreateSession(ctx, core.CreateSessionRequest{WorkDir: "work"})
+		assertGrokAuthError(t, err, "CreateSession")
+	})
+	t.Run("resume session", func(t *testing.T) {
+		t.Setenv("GO_WANT_ACP_STUB_AUTH_REQUIRED", "session/load")
+		drv := startDriverForTest(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		if _, err := drv.CreateSession(ctx, core.CreateSessionRequest{WorkDir: "work"}); err != nil {
+			t.Fatalf("create session: %v", err)
+		}
+		_, err := drv.ResumeSession(ctx, core.ResumeSessionRequest{SessionID: "missing"})
+		assertGrokAuthError(t, err, "ResumeSession")
+	})
+	t.Run("prompt stream", func(t *testing.T) {
+		t.Setenv("GO_WANT_ACP_STUB_AUTH_REQUIRED", "session/prompt")
+		drv := startDriverForTest(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		session, err := drv.CreateSession(ctx, core.CreateSessionRequest{WorkDir: "work"})
+		if err != nil {
+			t.Fatalf("create session: %v", err)
+		}
+		stream, err := drv.Send(ctx, core.SendRequest{SessionID: session.ID, Prompt: "hello"})
+		if err != nil {
+			t.Fatalf("send: %v", err)
+		}
+		var streamErr error
+		for _, nextErr := range core.Events(ctx, stream) {
+			if nextErr != nil {
+				streamErr = nextErr
+			}
+		}
+		assertGrokAuthError(t, streamErr, "stream.Next")
+	})
 }

@@ -176,3 +176,44 @@ func TestClassifyCodexRPCErrorFailureAndPriority(t *testing.T) {
 		}
 	})
 }
+
+func TestCodexAuthRequiredVariants(t *testing.T) {
+	cases := []struct {
+		name    string
+		code    int
+		message string
+	}{
+		{name: "401 unauthorized", code: -32603, message: "401 Unauthorized: invalid credentials"},
+		{name: "token revoked", code: -32603, message: "token_revoked"},
+		{name: "invalid token", code: -32600, message: "invalid_token"},
+		{name: "auth required", code: -32603, message: "auth required"},
+		{name: "authentication required", code: -32000, message: "Authentication required"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rpc := &jsonrpc.RPCError{Code: tc.code, Message: tc.message}
+			err := classifyCodexRPCError("ReadUsage", "account/rateLimits/read", rpc)
+			if !errors.Is(err, core.KindAuthRequired) || !errors.Is(err, core.ErrAuthenticationRequired) {
+				t.Fatalf("expected auth-required classification, got %v", err)
+			}
+			var got *jsonrpc.RPCError
+			if !errors.As(err, &got) || got != rpc {
+				t.Fatalf("expected original RPCError cause, got %v", err)
+			}
+		})
+	}
+	t.Run("auth priority over archived rejection", func(t *testing.T) {
+		rpc := &jsonrpc.RPCError{Code: -32600, Message: "session abc is archived: 401 unauthorized"}
+		err := classifyCodexRPCError("Send", "turn/start", rpc)
+		if !errors.Is(err, core.KindAuthRequired) || errors.Is(err, core.ErrSessionArchived) {
+			t.Fatalf("auth must win over archived classification, got %v", err)
+		}
+	})
+	t.Run("unrelated server error remains native failure", func(t *testing.T) {
+		rpc := &jsonrpc.RPCError{Code: -32603, Message: "internal failure"}
+		err := classifyCodexRPCError("ReadUsage", "account/rateLimits/read", rpc)
+		if !errors.Is(err, core.KindNativeFailure) || errors.Is(err, core.ErrAuthenticationRequired) {
+			t.Fatalf("expected native failure, got %v", err)
+		}
+	})
+}

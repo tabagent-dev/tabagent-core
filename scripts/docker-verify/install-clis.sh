@@ -16,7 +16,7 @@ usage() {
 Usage: scripts/docker-verify/install-clis.sh [flags]
 
 Flags:
-  --driver <all|codex|opencode|grok|cursor|antigravity|pi|claude|qwen|kimi|minimax>
+  --driver <all|codex|opencode|grok|cursor|antigravity|pi|claude|qwen|kimi|minimax|goose|mimo>
   --platform <linux/arm64|linux/amd64>
   --prefix <dir>          install prefix for agent CLIs (default: /opt/agent-bin)
   --sdk-prefix <dir>      install prefix for @anthropic-ai/claude-agent-sdk (default: /opt/claude-sdk)
@@ -36,6 +36,8 @@ Official package sources:
   qwen        npm @qwen-code/qwen-code
   kimi        https://code.kimi.ai/kimi-code/ or https://code.kimi.com/kimi-code/ official native binary
   minimax     npm @minimax-ai/code
+  goose       https://github.com/aaif-goose/goose official Linux release archive
+  mimo        https://github.com/XiaomiMiMo/MiMo-Code official Linux release archive
 
 Official release hooks can override built-in downloads:
   TABAGENT_INSTALL_PI_HOOK
@@ -45,6 +47,8 @@ Official release hooks can override built-in downloads:
   TABAGENT_INSTALL_QWEN_HOOK
   TABAGENT_INSTALL_KIMI_HOOK
   TABAGENT_INSTALL_MINIMAX_HOOK
+  TABAGENT_INSTALL_GOOSE_HOOK
+  TABAGENT_INSTALL_MIMO_HOOK
 Each hook is a shell command run inside the container with PREFIX, PLATFORM,
 and CACHE_DIR exported.
 USAGE
@@ -133,7 +137,7 @@ done
 
 PLATFORM="${PLATFORM:-$(detect_platform)}"
 case "$DRIVER" in
-  all|codex|opencode|grok|cursor|antigravity|pi|claude|qwen|kimi|minimax) ;;
+  all|codex|opencode|grok|cursor|antigravity|pi|claude|qwen|kimi|minimax|goose|mimo) ;;
   *)
     echo "unsupported driver: $DRIVER" >&2
     exit 2
@@ -426,6 +430,71 @@ install_kimi() {
   fi
 }
 
+install_goose() {
+  if run_release_hook goose GOOSE; then
+    return
+  fi
+  echo "[install-clis] downloading official goose-acp Linux release (platform=$PLATFORM)"
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "[install-clis] goose release: https://github.com/aaif-goose/goose/releases"
+    return
+  fi
+  local arch version asset url archive extracted
+  case "$PLATFORM" in
+    linux/arm64) arch="aarch64" ;;
+    linux/amd64) arch="x86_64" ;;
+  esac
+  version="${GOOSE_VERSION:-1.64.0}"
+  asset="goose-acp-${arch}-unknown-linux-gnu.tar.gz"
+  url="https://github.com/aaif-goose/goose/releases/download/v${version}/${asset}"
+  archive="$CACHE_DIR/downloads/goose-${version}-${asset}"
+  fetch_url "$url" "$archive"
+  rm -rf "$PREFIX/goose"
+  mkdir -p "$PREFIX/goose" "$PREFIX/bin"
+  tar -xzf "$archive" -C "$PREFIX/goose"
+  extracted=$(find "$PREFIX/goose" -type f -name goose-acp -print -quit)
+  if [ -z "$extracted" ]; then
+    echo "goose archive missing expected goose-acp executable" >&2
+    exit 1
+  fi
+  chmod +x "$extracted"
+  ln -sf "$extracted" "$PREFIX/bin/goose-acp"
+}
+
+install_mimo() {
+  if run_release_hook mimo MIMO; then
+    return
+  fi
+  echo "[install-clis] downloading official MiMo Code Linux release (platform=$PLATFORM)"
+  if [ "$DRY_RUN" = "1" ]; then
+    echo "[install-clis] mimo release: https://github.com/XiaomiMiMo/MiMo-Code/releases"
+    return
+  fi
+  local arch version asset filename archive extracted url fallback
+  case "$PLATFORM" in
+    linux/arm64) arch="linux-arm64"; asset="mimocode-linux-arm64.tar.gz" ;;
+    linux/amd64) arch="linux-x64"; asset="mimocode-linux-x64.tar.gz" ;;
+  esac
+  version="${MIMO_VERSION:-0.1.18}"
+  filename="${asset}"
+  archive="$CACHE_DIR/downloads/mimo-${version}-${filename}"
+  url="https://github.com/XiaomiMiMo/MiMo-Code/releases/download/v${version}/${filename}"
+  fallback="https://mimocode.cnbj1.mi-fds.com/mimocode/mimocode/releases/v${version}/${filename}"
+  if ! fetch_url "$url" "$archive"; then
+    fetch_url "$fallback" "$archive"
+  fi
+  rm -rf "$PREFIX/mimo"
+  mkdir -p "$PREFIX/mimo" "$PREFIX/bin"
+  tar -xzf "$archive" -C "$PREFIX/mimo"
+  extracted=$(find "$PREFIX/mimo" -type f -name mimo -print -quit)
+  if [ -z "$extracted" ]; then
+    echo "mimo archive missing expected mimo executable" >&2
+    exit 1
+  fi
+  chmod +x "$extracted"
+  ln -sf "$extracted" "$PREFIX/bin/mimo"
+}
+
 if [ "$DRY_RUN" != "1" ]; then
   if ! command -v npm >/dev/null 2>&1; then
     echo "npm is required to install official npm packages" >&2
@@ -463,4 +532,10 @@ if wants kimi; then
 fi
 if wants minimax; then
   install_npm_global "@minimax-ai/code"
+fi
+if wants goose; then
+  install_goose
+fi
+if wants mimo; then
+  install_mimo
 fi

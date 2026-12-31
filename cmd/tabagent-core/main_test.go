@@ -33,7 +33,7 @@ func TestDriversTableRendering(t *testing.T) {
 		"antigravity", "ACP + headless CLI",
 		"pi", "NDJSON RPC (stdio)",
 		"claude", "Node.js SDK bridge",
-		"qwen", "kimi", "minimax",
+		"qwen", "kimi", "minimax", "goose", "mimo",
 		"streaming", "session_catalog", "history", "models",
 		"usage_quota", "questions", "approvals",
 	} {
@@ -90,8 +90,8 @@ func TestFlagValidation(t *testing.T) {
 
 func TestRegistryDeclarations(t *testing.T) {
 	defs := registeredDrivers()
-	if len(defs) != 10 {
-		t.Fatalf("expected 10 registered drivers, got %d", len(defs))
+	if len(defs) != 12 {
+		t.Fatalf("expected 12 registered drivers, got %d", len(defs))
 	}
 	seen := make(map[string]bool)
 	for _, def := range defs {
@@ -110,7 +110,7 @@ func TestRegistryDeclarations(t *testing.T) {
 			t.Errorf("driver %q Declaration.Driver=%q", def.Name, drv.Declaration().Driver)
 		}
 	}
-	for _, name := range []string{"codex", "opencode", "grok", "cursor", "antigravity", "pi", "claude", "qwen", "kimi", "minimax"} {
+	for _, name := range []string{"codex", "opencode", "grok", "cursor", "antigravity", "pi", "claude", "qwen", "kimi", "minimax", "goose", "mimo"} {
 		if _, ok := findDriver(name); !ok {
 			t.Fatalf("%s should be registered", name)
 		}

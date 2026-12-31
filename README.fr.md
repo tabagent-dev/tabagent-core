@@ -27,7 +27,7 @@ Les AI Coding Agents modernes exposent des transports incompatibles (JSON-RPC su
 |  Independent Driver Packages (import only what you need)              |
 |  driver/codex  driver/opencode  driver/claude  driver/grok            |
 |  driver/antigravity  driver/cursor  driver/pi  driver/qwen            |
-|  driver/kimi  driver/minimax                                          |
+|  driver/kimi  driver/minimax  driver/goose  driver/mimo               |
 +-------------------+-------------------------------+-------------------+
                     |                               |
                     v                               v
@@ -42,7 +42,7 @@ Le sens des dépendances est strictement unidirectionnel et vérifié automatiqu
 
 ## Matrice de prise en charge des pilotes
 
-Les 10 pilotes indépendants sont vérifiés par la suite publique `conformance` avant fusion.
+Les 12 pilotes indépendants sont vérifiés par la suite publique `conformance` avant fusion.
 
 | Pilote | Famille de transport | API core | Catalogue & Historique | Modèles & Paramètres | Prérequis d'exécution | Statut |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -56,6 +56,8 @@ Les 10 pilotes indépendants sont vérifiés par la suite publique `conformance`
 | `qwen` | ACP (`qwen --acp`) | Complet | Pris en charge | Pris en charge | Go pur + Qwen Code CLI (Node.js >= 22.0.0) | Disponible |
 | `kimi` | ACP (`kimi acp`) | Complet | Pris en charge | Pris en charge | Go pur + Kimi Code CLI v2 | Disponible |
 | `minimax` | ACP (`mcode acp --no-ptc`) | Complet | Pris en charge | Pris en charge | Go pur + MiniMax Code CLI (Node.js >= 22.19) | Disponible |
+| `goose` | ACP (`goose-acp`) | Complet | Pris en charge | Pris en charge | Go pur + Goose CLI (`goose-acp`, Linux glibc >= 2.28) | Disponible |
+| `mimo` | ACP (`mimo acp --pure`) | Complet | Pris en charge | Pris en charge | Go pur + MiMo Code CLI (`mimo`) | Disponible |
 
 Les capacités optionnelles non prises en charge par un runtime natif retournent toujours une erreur structurée encapsulant `core.ErrUnsupported`, sans dégradation silencieuse ni état terminal fabriqué. Voir [ADR-0002](docs/adr/0002-error-contract-and-capability-declarations.md) (en anglais).
 
