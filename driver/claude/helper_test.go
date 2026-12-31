@@ -155,6 +155,10 @@ func (s *claudeStub) handle(request bridgeRequest) {
 	params := decodeParams(request.Params)
 	switch request.Method {
 	case "initialize":
+		if os.Getenv("GO_WANT_CLAUDE_STUB_INIT_FAIL") == "1" {
+			s.respondError(request.ID, -32603, "simulated bridge initialize failure")
+			return
+		}
 		s.respond(request.ID, map[string]any{"protocolVersion": 1})
 	case "create_session":
 		s.handleCreateSession(request.ID, params)

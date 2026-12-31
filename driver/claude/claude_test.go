@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tabagent-dev/tabagent-core/internal/transport/jsonrpc"
+
 	"github.com/tabagent-dev/tabagent-core/conformance"
 	"github.com/tabagent-dev/tabagent-core/core"
 	"github.com/tabagent-dev/tabagent-core/port"
@@ -319,5 +321,26 @@ func TestClaudeMalformedAndCrashFaults(t *testing.T) {
 	var exitErr *process.ExitError
 	if !errors.As(err, &exitErr) {
 		t.Fatalf("expected process.ExitError in chain, got %T %v", err, err)
+	}
+}
+
+func TestClaudeStartFailureCleansUpAndPreservesCause(t *testing.T) {
+	t.Setenv("GO_WANT_CLAUDE_STUB_INIT_FAIL", "1")
+	drv := New(stubConfig())
+	err := drv.Start(context.Background())
+	if err == nil {
+		t.Fatal("expected start failure")
+	}
+	var rpcErr *jsonrpc.RPCError
+	if !errors.As(err, &rpcErr) || rpcErr.Code != -32603 {
+		t.Fatalf("expected preserved RPCError(-32603) cause, got %v", err)
+	}
+	if !errors.Is(err, core.KindUnavailable) {
+		t.Fatalf("expected unavailable structured start error, got %v", err)
+	}
+	closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if closeErr := drv.Close(closeCtx); closeErr != nil {
+		t.Fatalf("close after start failure: %v", closeErr)
 	}
 }

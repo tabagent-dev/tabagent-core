@@ -196,6 +196,9 @@ func (d *Driver) startFailure(tr *jsonrpc.Transport, proc *process.ManagedProces
 	if closed {
 		return core.WrapError(core.ErrDriverClosed, core.KindUnavailable, driverName, "Start")
 	}
+	if acp.IsAuthenticationRequired(cause) {
+		return driverutil.AuthenticationRequiredError(driverName, "Start", cause)
+	}
 	return driverutil.TerminalError(driverName, "Start", cause)
 }
 
@@ -283,7 +286,7 @@ func (d *Driver) CreateSession(ctx context.Context, req core.CreateSessionReques
 	client := d.currentClient()
 	result, err := client.NewSession(ctx, req.WorkDir)
 	if err != nil {
-		return core.Session{}, driverutil.OperationError(driverName, "CreateSession", core.KindNativeFailure, err)
+		return core.Session{}, driverutil.ACPError(driverName, "CreateSession", err)
 	}
 	if result.SessionID == "" {
 		return core.Session{}, driverutil.OperationError(driverName, "CreateSession", core.KindInternal, errors.New("empty acp session id"))
@@ -325,10 +328,13 @@ func (d *Driver) ResumeSession(ctx context.Context, req core.ResumeSessionReques
 	client := d.currentClient()
 	result, err := client.LoadSession(ctx, req.SessionID, req.WorkDir)
 	if err != nil {
+		if acp.IsAuthenticationRequired(err) {
+			return core.Session{}, driverutil.AuthenticationRequiredError(driverName, "ResumeSession", err)
+		}
 		if acp.IsSessionNotFound(err) {
 			return core.Session{}, driverutil.NotFoundError(driverName, "ResumeSession", core.ErrSessionNotFound, err)
 		}
-		return core.Session{}, driverutil.OperationError(driverName, "ResumeSession", core.KindNativeFailure, err)
+		return core.Session{}, driverutil.ACPError(driverName, "ResumeSession", err)
 	}
 	d.recordSessionCache(result)
 	sessionID := result.SessionID

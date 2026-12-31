@@ -88,7 +88,7 @@ func (d *Driver) ListSessions(ctx context.Context, req port.ListSessionsRequest)
 	client := d.currentClient()
 	result, err := client.ListSessions(ctx, req.Cursor, req.Limit)
 	if err != nil {
-		return port.SessionPage{}, driverutil.ACPError(d.cfg.Name, "ListSessions", err)
+		return port.SessionPage{}, d.acpError("ListSessions", err)
 	}
 	sessions := make([]port.SessionSummary, 0, len(result.Sessions))
 	for _, item := range result.Sessions {
@@ -140,31 +140,48 @@ func (d *Driver) ReadHistory(ctx context.Context, req port.HistoryRequest) (port
 		if acp.IsSessionNotFound(err) {
 			return port.HistoryPage{}, driverutil.NotFoundError(d.cfg.Name, "ReadHistory", core.ErrSessionNotFound, err)
 		}
-		return port.HistoryPage{}, driverutil.ACPError(d.cfg.Name, "ReadHistory", err)
+		return port.HistoryPage{}, d.acpError("ReadHistory", err)
 	}
 	sessionWorkDir := d.cachedSessionWorkDir(req.SessionID)
 	if sessionWorkDir == "" {
-		if listed, listErr := client.ListSessions(ctx, "", 100); listErr == nil {
-			for _, item := range listed.Sessions {
-				if item.SessionID == req.SessionID {
-					sessionWorkDir = item.Cwd
-					break
-				}
-			}
-		}
+		sessionWorkDir = findSessionWorkDir(ctx, client, req.SessionID)
 	}
 	loaded, updates, loadErr := d.loadSessionReplay(ctx, client, req.SessionID, sessionWorkDir)
 	if loadErr != nil {
 		if acp.IsSessionNotFound(loadErr) {
 			return port.HistoryPage{}, driverutil.NotFoundError(d.cfg.Name, "ReadHistory", core.ErrSessionNotFound, loadErr)
 		}
-		return port.HistoryPage{}, driverutil.ACPError(d.cfg.Name, "ReadHistory", loadErr)
+		return port.HistoryPage{}, d.acpError("ReadHistory", loadErr)
 	}
 	d.seedSessionConfig(req.SessionID, loaded.ConfigOptions)
+	d.markModelSync(req.SessionID)
 	if len(loaded.Turns) > 0 {
 		return mapHistoryPage(acp.HistoryPage{Turns: loaded.Turns}, req.SessionID), nil
 	}
 	return port.HistoryPage{Turns: turnsFromReplayUpdates(updates, req.SessionID)}, nil
+}
+
+func findSessionWorkDir(ctx context.Context, client *acp.Client, sessionID string) string {
+	const maxPages = 20
+	seenCursors := make(map[string]bool)
+	cursor := ""
+	for page := 0; page < maxPages; page++ {
+		listed, err := client.ListSessions(ctx, cursor, 100)
+		if err != nil {
+			return ""
+		}
+		for _, item := range listed.Sessions {
+			if item.SessionID == sessionID {
+				return item.Cwd
+			}
+		}
+		if listed.NextCursor == "" || seenCursors[listed.NextCursor] {
+			return ""
+		}
+		seenCursors[listed.NextCursor] = true
+		cursor = listed.NextCursor
+	}
+	return ""
 }
 
 func (d *Driver) cachedSessionWorkDir(sessionID string) string {
@@ -198,11 +215,14 @@ func (d *Driver) loadSessionReplay(ctx context.Context, client *acp.Client, sess
 	var updates []acp.Update
 	quiet := time.NewTimer(300 * time.Millisecond)
 	defer quiet.Stop()
-	deadline := time.NewTimer(2 * time.Second)
+	deadline := time.NewTimer(d.replayDrainTimeout())
 	defer deadline.Stop()
 	for {
 		select {
 		case update := <-updatesCh:
+			if d.cfg.ReplayUpdateFilter != nil && d.cfg.ReplayUpdateFilter(update) {
+				continue
+			}
 			updates = append(updates, update)
 			if !quiet.Stop() {
 				select {

@@ -39,7 +39,7 @@ func unsupportedUsage(cause error) error {
 	if cause == nil {
 		cause = core.ErrUnsupported
 	} else if !errors.Is(cause, core.ErrUnsupported) {
-		cause = fmt.Errorf("%w: %v", core.ErrUnsupported, cause)
+		cause = fmt.Errorf("%w: %w", core.ErrUnsupported, cause)
 	}
 	return core.WrapError(cause, core.KindNativeRejection, driverName, "ReadUsageQuota")
 }

@@ -30,6 +30,7 @@ const (
 	MethodSessionCancel     = "session/cancel"
 	MethodSessionSetConfig  = "session/set_config_option"
 	MethodSessionSetMode    = "session/set_mode"
+	MethodSessionSetModel   = "session/set_model"
 	MethodSessionUpdate     = "session/update"
 	MethodRequestPermission = "session/request_permission"
 	MethodSkillsList        = "_x.ai/skills/list"
@@ -42,6 +43,7 @@ const (
 	CodeInvalidParams        = -32602
 	CodeMethodNotFound       = -32601
 	CodeSessionNotFound      = -32001
+	CodeResourceNotFound     = -32002
 	CodeAuthenticationFailed = -32000
 )
 
@@ -277,6 +279,11 @@ type Update struct {
 	ToolName   string
 	Status     string
 	Plan       []PlanEntry
+	// Synthetic reports runtime-marked synthetic user chunks. It lets drivers
+	// filter runtime-injected reminders during cold session replay.
+	Synthetic bool
+	// Raw preserves the original update payload for driver-specific decoding.
+	Raw json.RawMessage
 }
 
 // ToolCallRef identifies a tool call in a permission request.
@@ -379,8 +386,9 @@ type HistoryPage struct {
 }
 
 type pendingPermission struct {
-	rawID   json.RawMessage
-	options []PermissionOption
+	rawID     json.RawMessage
+	sessionID string
+	options   []PermissionOption
 }
 
 // Client is a reusable ACP protocol client.
@@ -424,6 +432,33 @@ func (c *Client) SetPermissionHandler(handler func(PermissionRequest)) {
 	c.mu.Unlock()
 }
 
+// ClearPendingPermissions answers pending permission requests for sessionID
+// with a cancelled outcome so runtime requests never stay stuck. An empty
+// sessionID clears every pending permission request.
+func (c *Client) ClearPendingPermissions(sessionID string) {
+	c.mu.Lock()
+	rawIDs := make([]json.RawMessage, 0)
+	for requestID, pending := range c.pendingPermissions {
+		if sessionID != "" && pending.sessionID != sessionID {
+			continue
+		}
+		rawIDs = append(rawIDs, pending.rawID)
+		delete(c.pendingPermissions, requestID)
+	}
+	c.mu.Unlock()
+	for _, rawID := range rawIDs {
+		_ = c.tr.Respond(rawID, map[string]any{
+			"outcome": map[string]string{"outcome": "cancelled"},
+		})
+	}
+}
+
+// ClearAllPendingPermissions answers every pending permission request with a
+// cancelled outcome.
+func (c *Client) ClearAllPendingPermissions() {
+	c.ClearPendingPermissions("")
+}
+
 func (c *Client) handleNotification(method string, params json.RawMessage) {
 	if method != MethodSessionUpdate {
 		return
@@ -456,6 +491,13 @@ func parseUpdate(sessionID string, raw json.RawMessage) Update {
 		Kind          string          `json:"kind"`
 		Status        string          `json:"status"`
 		Entries       []PlanEntry     `json:"entries"`
+		Synthetic     bool            `json:"synthetic"`
+		Meta          struct {
+			Synthetic bool `json:"synthetic"`
+			OpenCode  struct {
+				Synthetic bool `json:"synthetic"`
+			} `json:"opencode"`
+		} `json:"_meta"`
 	}
 	_ = json.Unmarshal(raw, &payload)
 	update := Update{
@@ -466,20 +508,49 @@ func parseUpdate(sessionID string, raw json.RawMessage) Update {
 		ToolName:   firstNonEmpty(payload.Name, payload.Title),
 		Status:     payload.Status,
 		Plan:       payload.Entries,
+		Synthetic:  payload.Synthetic || payload.Meta.Synthetic || payload.Meta.OpenCode.Synthetic,
+		Raw:        append(json.RawMessage(nil), raw...),
 	}
 	if len(payload.Content) > 0 {
-		var content struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		}
-		if err := json.Unmarshal(payload.Content, &content); err == nil && content.Text != "" {
-			update.Text = content.Text
+		if text := extractContentBlockText(payload.Content); text != "" {
+			update.Text = text
 		}
 	}
 	if update.ToolName == "" && payload.Kind != "" {
 		update.ToolName = payload.Kind
 	}
 	return update
+}
+
+// extractContentBlockText decodes content blocks encoded either as one JSON
+// object or as an array of structured content blocks.
+func extractContentBlockText(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return ""
+	}
+	type block struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var blocks []block
+		if err := json.Unmarshal(raw, &blocks); err != nil {
+			return ""
+		}
+		var builder strings.Builder
+		for _, item := range blocks {
+			if item.Text != "" {
+				builder.WriteString(item.Text)
+			}
+		}
+		return builder.String()
+	}
+	var single block
+	if err := json.Unmarshal(raw, &single); err != nil {
+		return ""
+	}
+	return single.Text
 }
 
 func firstNonEmpty(values ...string) string {
@@ -522,7 +593,7 @@ func (c *Client) handleRequest(req jsonrpc.Request) {
 		Options:    params.Options,
 	}
 	c.mu.Lock()
-	c.pendingPermissions[requestID] = &pendingPermission{rawID: req.ID, options: params.Options}
+	c.pendingPermissions[requestID] = &pendingPermission{rawID: req.ID, sessionID: params.SessionID, options: params.Options}
 	handler := c.permissionHandler
 	c.mu.Unlock()
 	if handler == nil {
@@ -694,6 +765,16 @@ func (c *Client) SetMode(ctx context.Context, sessionID, modeID string) error {
 	return c.tr.Call(ctx, MethodSessionSetMode, map[string]any{"sessionId": sessionID, "modeId": modeID}, nil)
 }
 
+// SetModel selects an explicit native session model via session/set_model.
+func (c *Client) SetModel(ctx context.Context, sessionID, modelID string) error {
+	return c.tr.Call(ctx, MethodSessionSetModel, map[string]any{"sessionId": sessionID, "modelId": modelID}, nil)
+}
+
+// Call invokes an extension JSON-RPC method and decodes the response into out.
+func (c *Client) Call(ctx context.Context, method string, params any, out any) error {
+	return c.tr.Call(ctx, method, params, out)
+}
+
 // ListSkills queries ACP runtime skills through the xAI extension namespace.
 func (c *Client) ListSkills(ctx context.Context) ([]SkillDescriptor, error) {
 	var result struct {
@@ -755,7 +836,11 @@ func IsSessionNotFound(err error) bool {
 	if rpcErr.Code == CodeSessionNotFound {
 		return true
 	}
-	return strings.Contains(strings.ToLower(rpcErr.Message), "session not found")
+	lower := strings.ToLower(rpcErr.Message)
+	if rpcErr.Code == CodeResourceNotFound && strings.Contains(lower, "not found") {
+		return true
+	}
+	return strings.Contains(lower, "session not found")
 }
 
 // FormatUpdateError formats an update parsing failure for diagnostics.
