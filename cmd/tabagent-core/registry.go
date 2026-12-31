@@ -8,8 +8,10 @@ import (
 	"github.com/tabagent-dev/tabagent-core/driver/claude"
 	"github.com/tabagent-dev/tabagent-core/driver/codex"
 	"github.com/tabagent-dev/tabagent-core/driver/cursor"
+	"github.com/tabagent-dev/tabagent-core/driver/goose"
 	"github.com/tabagent-dev/tabagent-core/driver/grok"
 	"github.com/tabagent-dev/tabagent-core/driver/kimi"
+	"github.com/tabagent-dev/tabagent-core/driver/mimo"
 	"github.com/tabagent-dev/tabagent-core/driver/minimax"
 	"github.com/tabagent-dev/tabagent-core/driver/opencode"
 	"github.com/tabagent-dev/tabagent-core/driver/pi"
@@ -103,6 +105,20 @@ func registeredDrivers() []driverDefinition {
 			Transport: "ACP (stdio)",
 			New: func(opts commonOptions) core.Driver {
 				return minimax.New(minimax.Config{Binary: opts.Binary, WorkDir: opts.WorkDir})
+			},
+		},
+		{
+			Name:      "goose",
+			Transport: "ACP (stdio)",
+			New: func(opts commonOptions) core.Driver {
+				return goose.New(goose.Config{Binary: opts.Binary, WorkDir: opts.WorkDir})
+			},
+		},
+		{
+			Name:      "mimo",
+			Transport: "ACP (stdio)",
+			New: func(opts commonOptions) core.Driver {
+				return mimo.New(mimo.Config{Binary: opts.Binary, WorkDir: opts.WorkDir})
 			},
 		},
 	}

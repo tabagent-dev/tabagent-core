@@ -14,8 +14,10 @@ import (
 	"github.com/tabagent-dev/tabagent-core/driver/claude"
 	"github.com/tabagent-dev/tabagent-core/driver/codex"
 	"github.com/tabagent-dev/tabagent-core/driver/cursor"
+	"github.com/tabagent-dev/tabagent-core/driver/goose"
 	"github.com/tabagent-dev/tabagent-core/driver/grok"
 	"github.com/tabagent-dev/tabagent-core/driver/kimi"
+	"github.com/tabagent-dev/tabagent-core/driver/mimo"
 	"github.com/tabagent-dev/tabagent-core/driver/minimax"
 	"github.com/tabagent-dev/tabagent-core/driver/opencode"
 	"github.com/tabagent-dev/tabagent-core/driver/pi"
@@ -24,7 +26,7 @@ import (
 
 const cliUsage = `Usage: liveverify --driver <name> --workdir <dir> [flags]
 
-Drivers: codex, opencode, grok, cursor, antigravity, pi, claude, qwen, kimi, minimax
+Drivers: codex, opencode, grok, cursor, antigravity, pi, claude, qwen, kimi, minimax, goose, mimo
 
 Flags:
   --model <id>       budget-controlled model identifier
@@ -61,6 +63,10 @@ func buildDriver(opts Options) (core.Driver, error) {
 		return kimi.New(kimi.Config{Binary: opts.Binary, WorkDir: opts.WorkDir}), nil
 	case "minimax":
 		return minimax.New(minimax.Config{Binary: opts.Binary, WorkDir: opts.WorkDir}), nil
+	case "goose":
+		return goose.New(goose.Config{Binary: opts.Binary, WorkDir: opts.WorkDir}), nil
+	case "mimo":
+		return mimo.New(mimo.Config{Binary: opts.Binary, WorkDir: opts.WorkDir}), nil
 	default:
 		return nil, fmt.Errorf("unknown driver %q", opts.Driver)
 	}

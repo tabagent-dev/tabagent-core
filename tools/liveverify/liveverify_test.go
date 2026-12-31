@@ -435,7 +435,7 @@ func TestReportFilesAndSanitization(t *testing.T) {
 }
 
 func TestBuildDriverIncludesACPCapabilities(t *testing.T) {
-	for _, name := range []string{"qwen", "kimi", "minimax"} {
+	for _, name := range []string{"qwen", "kimi", "minimax", "goose", "mimo"} {
 		drv, err := buildDriver(Options{Driver: name})
 		if err != nil {
 			t.Fatalf("buildDriver(%s): %v", name, err)
