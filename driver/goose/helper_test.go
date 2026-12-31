@@ -314,21 +314,31 @@ func TestGooseSettingsPassthroughContract(t *testing.T) {
 		}
 	}
 	calls := readGooseCalls(t, logPath)
-	modelForwarded := false
-	effortForwarded := false
-	for _, call := range calls {
-		if call.Method == "session/new" && call.Model == dynamicModel && call.Effort == dynamicEffort {
-			modelForwarded = true
-			effortForwarded = true
-		}
-		if call.Method == "session/set_config_option" && call.ConfigID == "thinking_effort" && call.Value == dynamicEffort {
-			effortForwarded = true
-		}
-		if call.Method == "session/set_config_option" && call.ConfigID == "model" && call.Value == dynamicModel {
-			modelForwarded = true
-		}
-	}
-	if !modelForwarded || !effortForwarded {
+	if !gooseForwardsModel(calls, dynamicModel) || !gooseForwardsEffort(calls, dynamicEffort) {
 		t.Fatalf("dynamic options were not forwarded to runtime: %+v", calls)
 	}
+}
+
+func gooseForwardsModel(calls []gooseCallRecord, model string) bool {
+	for _, call := range calls {
+		if call.Method == "session/new" && call.Model == model {
+			return true
+		}
+		if call.Method == "session/set_config_option" && call.ConfigID == "model" && call.Value == model {
+			return true
+		}
+	}
+	return false
+}
+
+func gooseForwardsEffort(calls []gooseCallRecord, effort string) bool {
+	for _, call := range calls {
+		if call.Method == "session/new" && call.Effort == effort {
+			return true
+		}
+		if call.Method == "session/set_config_option" && call.ConfigID == "thinking_effort" && call.Value == effort {
+			return true
+		}
+	}
+	return false
 }
