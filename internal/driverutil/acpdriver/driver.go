@@ -48,9 +48,15 @@ type Config struct {
 	// UseSetModel selects session/set_model instead of session/set_config_option
 	// when applying an explicit model change.
 	UseSetModel bool
+	// EffortConfigID overrides the native config option identifier used to apply
+	// reasoning effort. The default is "reasoning_effort".
+	EffortConfigID string
+	// NoPromptOptions omits model and effort fields from session/prompt params
+	// when the runtime only accepts them through explicit session config calls.
+	NoPromptOptions bool
 	// BeforePrompt and AfterPrompt optionally observe or adjust one prompt turn.
 	BeforePrompt func(ctx context.Context, req core.SendRequest) (any, error)
-	AfterPrompt  func(ctx context.Context, req core.SendRequest, result acp.PromptResult, state any) (acp.PromptResult, error)
+	AfterPrompt  func(ctx context.Context, req core.SendRequest, result acp.PromptResult, state any, cancelRequested bool) (acp.PromptResult, error)
 	// CancelFallbackTimeout bounds how long turn cancellation retries before
 	// force-converging the local turn state. The default is five seconds.
 	CancelFallbackTimeout time.Duration
@@ -591,6 +597,10 @@ func (d *Driver) Send(ctx context.Context, req core.SendRequest) (core.Stream, e
 	if err := d.applySendSessionConfig(ctx, client, req, options); err != nil {
 		return nil, err
 	}
+	promptOptions := options
+	if d.cfg.NoPromptOptions {
+		promptOptions = nil
+	}
 	d.mu.Lock()
 	if err := d.sendLockedError(req); err != nil {
 		d.mu.Unlock()
@@ -612,7 +622,7 @@ func (d *Driver) Send(ctx context.Context, req core.SendRequest) (core.Stream, e
 	ready := make(chan struct{})
 	var readyOnce sync.Once
 	signalReady := func() { readyOnce.Do(func() { close(ready) }) }
-	go d.runPrompt(client, target, turnCtx, turnCancel, req, options, signalReady)
+	go d.runPrompt(client, target, turnCtx, turnCancel, req, promptOptions, signalReady)
 	<-ready
 	return &acpStream{driver: d, turn: target}, nil
 }
@@ -685,6 +695,7 @@ func (d *Driver) CancelTurn(ctx context.Context, sessionID, turnID string) error
 		return core.WrapError(core.ErrTurnNotActive, core.KindNativeRejection, d.cfg.Name, "CancelTurn")
 	}
 	d.mu.Unlock()
+	target.setCancelRequested()
 	if err := client.Cancel(ctx, sessionID); err != nil {
 		return driverutil.OperationError(d.cfg.Name, "CancelTurn", core.KindUnavailable, err)
 	}

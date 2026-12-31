@@ -67,6 +67,8 @@ func New(cfg Config) *Driver {
 			"Linux glibc >= 2.28 (musl unsupported)",
 		},
 		ExplicitSessionConfig: true,
+		NoPromptOptions:       true,
+		EffortConfigID:        "thinking_effort",
 		AuthError:             isGooseAuthenticationError,
 	})}
 }

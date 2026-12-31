@@ -24,6 +24,8 @@ import (
 const (
 	driverName       = "mimo"
 	defaultDBTimeout = 2 * time.Second
+	walPollInterval  = 50 * time.Millisecond
+	walPollTimeout   = 1500 * time.Millisecond
 )
 
 // Config configures how the MiMo Code ACP process is launched.
@@ -258,13 +260,16 @@ type mimoDBMessageData struct {
 	} `json:"error"`
 }
 
-func (d *Driver) afterPrompt(ctx context.Context, req core.SendRequest, result acp.PromptResult, state any) (acp.PromptResult, error) {
+func (d *Driver) afterPrompt(ctx context.Context, req core.SendRequest, result acp.PromptResult, state any, cancelRequested bool) (acp.PromptResult, error) {
 	stopReason := strings.ToLower(strings.TrimSpace(result.StopReason))
 	if stopReason != "" && stopReason != "end_turn" && stopReason != "completed" {
 		return result, nil
 	}
 	baseline, _ := state.(walBaseline)
 	outcome := d.readTerminalOutcome(ctx, req.SessionID, baseline)
+	if outcome.status == "" && cancelRequested {
+		outcome = d.pollCanceledOutcome(ctx, req.SessionID, baseline)
+	}
 	switch outcome.status {
 	case "":
 		return result, nil
@@ -282,6 +287,25 @@ func (d *Driver) afterPrompt(ctx context.Context, req core.SendRequest, result a
 		result.StopReason = "failed"
 		result.Error = outcome.message
 		return result, nil
+	}
+}
+
+func (d *Driver) pollCanceledOutcome(ctx context.Context, sessionID string, baseline walBaseline) dbErrorOutcome {
+	deadline := time.NewTimer(walPollTimeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(walPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return dbErrorOutcome{}
+		case <-deadline.C:
+			return dbErrorOutcome{}
+		case <-ticker.C:
+			if outcome := d.readTerminalOutcome(ctx, sessionID, baseline); outcome.status != "" {
+				return outcome
+			}
+		}
 	}
 }
 

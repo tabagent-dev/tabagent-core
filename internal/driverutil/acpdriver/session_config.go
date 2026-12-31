@@ -23,7 +23,7 @@ func extractConfigOptionValues(options []acp.ConfigOption) (model, effort string
 		if option.ID == "model" || option.Category == "model" {
 			model = value
 		}
-		if option.ID == "reasoning_effort" || option.Category == "thought_level" {
+		if option.ID == "reasoning_effort" || option.ID == "thinking_effort" || option.Category == "thought_level" || option.Category == "reasoning" {
 			effort = value
 		}
 	}
@@ -83,7 +83,7 @@ func (d *Driver) applyConfigSelection(ctx context.Context, client *acp.Client, s
 	if !applyEffort {
 		return nil
 	}
-	if _, err := client.SetConfigOption(ctx, sessionID, "reasoning_effort", targetEffort); err != nil {
+	if _, err := client.SetConfigOption(ctx, sessionID, d.effortConfigID(), targetEffort); err != nil {
 		return d.settingsUpdateError("Send", err)
 	}
 	return nil
@@ -127,4 +127,11 @@ func (d *Driver) markModelSync(sessionID string) {
 	state.needsModelSync = true
 	d.sessionConfig[sessionID] = state
 	d.mu.Unlock()
+}
+
+func (d *Driver) effortConfigID() string {
+	if strings.TrimSpace(d.cfg.EffortConfigID) != "" {
+		return strings.TrimSpace(d.cfg.EffortConfigID)
+	}
+	return "reasoning_effort"
 }

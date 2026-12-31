@@ -20,15 +20,16 @@ type turn struct {
 	sessionID string
 	queue     *driverutil.EventQueue
 
-	gate      sync.Mutex
-	mu        sync.Mutex
-	seq       int64
-	text      strings.Builder
-	terminal  bool
-	closed    bool
-	cancel    context.CancelFunc
-	openTools map[string]string
-	toolOrder []string
+	gate            sync.Mutex
+	mu              sync.Mutex
+	seq             int64
+	text            strings.Builder
+	terminal        bool
+	closed          bool
+	cancel          context.CancelFunc
+	cancelRequested bool
+	openTools       map[string]string
+	toolOrder       []string
 }
 
 func newTurn(driver *Driver, turnID, sessionID string) *turn {
@@ -51,6 +52,18 @@ func (t *turn) setCancel(cancel context.CancelFunc) {
 	t.mu.Lock()
 	t.cancel = cancel
 	t.mu.Unlock()
+}
+
+func (t *turn) setCancelRequested() {
+	t.mu.Lock()
+	t.cancelRequested = true
+	t.mu.Unlock()
+}
+
+func (t *turn) wasCancelRequested() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.cancelRequested
 }
 
 func (t *turn) cancelContext() {
@@ -243,7 +256,7 @@ func (d *Driver) runPrompt(client *acp.Client, target *turn, ctx context.Context
 		return
 	}
 	if d.cfg.AfterPrompt != nil {
-		adjusted, hookErr := d.cfg.AfterPrompt(ctx, req, result, hookState)
+		adjusted, hookErr := d.cfg.AfterPrompt(ctx, req, result, hookState, target.wasCancelRequested())
 		if hookErr != nil {
 			target.gate.Lock()
 			d.failTurn(target, d.promptError(hookErr))

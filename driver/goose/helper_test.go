@@ -1,9 +1,12 @@
 package goose
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -206,7 +209,82 @@ func assertGooseStartAuth(t *testing.T, wantAuth bool) {
 	}
 }
 
+func TestGoosePromptOmitsTopLevelModelOptions(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "calls.jsonl")
+	t.Setenv("GO_WANT_ACP_STUB_CALL_LOG", logPath)
+	drv := startDriverForTest(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if _, err := drv.UpdateSettings(ctx, port.SettingsScopeGlobal, map[string]any{
+		"model":  "goose-option-model",
+		"effort": "high",
+	}); err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+	session, err := drv.CreateSession(ctx, core.CreateSessionRequest{WorkDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	stream, err := drv.Send(ctx, core.SendRequest{SessionID: session.ID, Prompt: "hello"})
+	if err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	for _, nextErr := range core.Events(ctx, stream) {
+		if nextErr != nil {
+			t.Fatalf("events: %v", nextErr)
+		}
+	}
+	calls := readGooseCalls(t, logPath)
+	promptSeen := false
+	for _, call := range calls {
+		if call.Method != "session/prompt" {
+			continue
+		}
+		promptSeen = true
+		if call.Model != "" || call.Effort != "" {
+			t.Fatalf("session/prompt must not carry top-level model or effort: %+v", call)
+		}
+	}
+	if !promptSeen {
+		t.Fatalf("expected session/prompt call, got %+v", calls)
+	}
+}
+
+type gooseCallRecord struct {
+	Method    string `json:"method"`
+	SessionID string `json:"sessionId"`
+	ConfigID  string `json:"configId"`
+	Value     string `json:"value"`
+	Model     string `json:"model"`
+	Effort    string `json:"effort"`
+}
+
+func readGooseCalls(t *testing.T, path string) []gooseCallRecord {
+	t.Helper()
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open call log: %v", err)
+	}
+	defer func() { _ = file.Close() }()
+	var calls []gooseCallRecord
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var call gooseCallRecord
+		if err := json.Unmarshal([]byte(line), &call); err != nil {
+			t.Fatalf("decode call log %q: %v", line, err)
+		}
+		calls = append(calls, call)
+	}
+	return calls
+}
+
 func TestGooseSettingsPassthroughContract(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "calls.jsonl")
+	t.Setenv("GO_WANT_ACP_STUB_CALL_LOG", logPath)
 	drv := startDriverForTest(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
@@ -230,16 +308,27 @@ func TestGooseSettingsPassthroughContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("send: %v", err)
 	}
-	var text strings.Builder
-	for event, nextErr := range core.Events(ctx, stream) {
+	for _, nextErr := range core.Events(ctx, stream) {
 		if nextErr != nil {
 			t.Fatalf("events: %v", nextErr)
 		}
-		if event.Type == core.EventTextDelta {
-			text.WriteString(event.Text)
+	}
+	calls := readGooseCalls(t, logPath)
+	modelForwarded := false
+	effortForwarded := false
+	for _, call := range calls {
+		if call.Method == "session/new" && call.Model == dynamicModel && call.Effort == dynamicEffort {
+			modelForwarded = true
+			effortForwarded = true
+		}
+		if call.Method == "session/set_config_option" && call.ConfigID == "thinking_effort" && call.Value == dynamicEffort {
+			effortForwarded = true
+		}
+		if call.Method == "session/set_config_option" && call.ConfigID == "model" && call.Value == dynamicModel {
+			modelForwarded = true
 		}
 	}
-	if !strings.Contains(text.String(), "model="+dynamicModel) || !strings.Contains(text.String(), "effort="+dynamicEffort) {
-		t.Fatalf("dynamic options were not forwarded to runtime: %q", text.String())
+	if !modelForwarded || !effortForwarded {
+		t.Fatalf("dynamic options were not forwarded to runtime: %+v", calls)
 	}
 }
