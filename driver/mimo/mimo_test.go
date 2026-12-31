@@ -423,6 +423,26 @@ func TestMiMoCancelRequestedPollsWAL(t *testing.T) {
 	}
 }
 
+func TestMiMoCancelRequestedWithoutErrorRow(t *testing.T) {
+	home := t.TempDir()
+	_ = createMiMoTestDB(t, home)
+	drv := New(Config{HomeDir: home})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req := core.SendRequest{SessionID: "silent-cancel-session"}
+	baseline, err := drv.beforePrompt(ctx, req)
+	if err != nil {
+		t.Fatalf("before prompt: %v", err)
+	}
+	result, err := drv.afterPrompt(ctx, req, acp.PromptResult{StopReason: "end_turn"}, baseline, true)
+	if err != nil {
+		t.Fatalf("after prompt: %v", err)
+	}
+	if result.StopReason != "cancelled" {
+		t.Fatalf("expected cancelled fallback for silent cancel, got %+v", result)
+	}
+}
+
 func TestMiMoSystemReminderReplayFilter(t *testing.T) {
 	t.Setenv("GO_WANT_ACP_STUB_NO_SESSION_UPDATES", "1")
 	t.Setenv("GO_WANT_ACP_STUB_LOAD_UPDATES", "1")

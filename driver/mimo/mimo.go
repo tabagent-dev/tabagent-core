@@ -300,13 +300,63 @@ func (d *Driver) pollCanceledOutcome(ctx context.Context, sessionID string, base
 		case <-ctx.Done():
 			return dbErrorOutcome{}
 		case <-deadline.C:
-			return dbErrorOutcome{}
+			return d.canceledWithoutErrorOutcome(ctx, sessionID, baseline)
 		case <-ticker.C:
 			if outcome := d.readTerminalOutcome(ctx, sessionID, baseline); outcome.status != "" {
 				return outcome
 			}
 		}
 	}
+}
+
+func (d *Driver) canceledWithoutErrorOutcome(ctx context.Context, sessionID string, baseline walBaseline) dbErrorOutcome {
+	hasAssistant, ok := d.hasNewAssistantMessage(ctx, sessionID, baseline)
+	if !ok || hasAssistant {
+		return dbErrorOutcome{}
+	}
+	return dbErrorOutcome{status: "cancelled", message: "turn cancelled"}
+}
+
+func (d *Driver) hasNewAssistantMessage(ctx context.Context, sessionID string, baseline walBaseline) (bool, bool) {
+	if strings.TrimSpace(sessionID) == "" {
+		return false, false
+	}
+	if _, err := os.Stat(d.dbPath()); err != nil {
+		return false, false
+	}
+	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultDBTimeout)
+	defer cancel()
+	db, err := d.openReadOnlyDB(dbCtx)
+	if err != nil {
+		return false, false
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.QueryContext(dbCtx,
+		`SELECT id, time_created, data FROM message WHERE session_id = ? ORDER BY time_created DESC, id DESC LIMIT 16`,
+		sessionID,
+	)
+	if err != nil {
+		return false, false
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, raw string
+		var created int64
+		if err := rows.Scan(&id, &created, &raw); err != nil {
+			continue
+		}
+		if isBeforeWALBaseline(id, created, baseline) {
+			continue
+		}
+		var msg mimoDBMessageData
+		if json.Unmarshal([]byte(raw), &msg) != nil {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(msg.Role), "assistant") && msg.Error == nil {
+			return true, true
+		}
+	}
+	return false, rows.Err() == nil
 }
 
 func (d *Driver) readTerminalOutcome(ctx context.Context, sessionID string, baseline walBaseline) dbErrorOutcome {
