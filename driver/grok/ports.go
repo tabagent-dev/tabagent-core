@@ -128,7 +128,8 @@ func (d *Driver) ReadHistory(ctx context.Context, req port.HistoryRequest) (port
 		return port.HistoryPage{}, err
 	}
 	client := d.currentClient()
-	page, err := client.SessionUpdates(ctx, req.SessionID, req.Cursor, req.Limit)
+	cwd := d.historyWorkDir(ctx, req.SessionID)
+	page, err := client.SessionUpdatesInWorkspace(ctx, req.SessionID, cwd, req.Cursor, req.Limit)
 	if err == nil {
 		return mapHistoryPage(page, req.SessionID), nil
 	}

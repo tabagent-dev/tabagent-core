@@ -439,9 +439,25 @@ func (s *grokStub) handleSessionList(msg stubMessage) {
 	s.respond(msg.ID, map[string]any{"sessions": items[cursor:end], "nextCursor": next})
 }
 
+func boolField(obj map[string]any, key string) bool {
+	value, _ := obj[key].(bool)
+	return value
+}
+
 func (s *grokStub) handleSessionUpdates(msg stubMessage) {
 	params := decodeObj(msg.Params)
 	sessionID := stringField(params, "sessionId")
+	switch os.Getenv("GO_WANT_GROK_HISTORY_MODE") {
+	case "missing":
+		s.respondError(msg.ID, -32601, "method not found")
+		return
+	case "resource-not-found":
+		s.respondError(msg.ID, -32002, "session not found")
+		return
+	case "chunks":
+		s.handleHistoryChunks(msg, params, sessionID)
+		return
+	}
 	session, ok := s.sessions[sessionID]
 	if !ok {
 		s.respondError(msg.ID, -32001, "session not found")
@@ -465,6 +481,48 @@ func (s *grokStub) handleSessionUpdates(msg stubMessage) {
 		next = strconv.Itoa(end)
 	}
 	s.respond(msg.ID, map[string]any{"turns": turns[cursor:end], "nextCursor": next})
+}
+
+func (s *grokStub) handleHistoryChunks(msg stubMessage, params map[string]any, sessionID string) {
+	session, ok := s.sessions[sessionID]
+	if !ok {
+		s.respondError(msg.ID, -32001, "session not found")
+		return
+	}
+	if stringField(params, "cwd") != session.Cwd || !boolField(params, "stream") {
+		s.respondError(msg.ID, -32602, "Invalid params")
+		return
+	}
+	updates := []any{
+		historyEnvelope(sessionID, "session/update", "prompt-1", map[string]any{
+			"sessionUpdate": "user_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "hello"},
+		}),
+		historyEnvelope(sessionID, "session/update", "", map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "world"},
+		}),
+		historyEnvelope(sessionID, "_x.ai/session/update", "", map[string]any{
+			"sessionUpdate": "turn_completed",
+			"promptId":      "prompt-1",
+			"stopReason":    "end_turn",
+		}),
+	}
+	s.notify("_x.ai/session/updates/chunk", map[string]any{
+		"sessionId": sessionID,
+		"index":     0,
+		"done":      true,
+		"updates":   updates,
+	})
+	s.respond(msg.ID, map[string]any{"totalCount": len(updates), "chunkCount": 1})
+}
+
+func historyEnvelope(sessionID, method, promptID string, update map[string]any) map[string]any {
+	params := map[string]any{"sessionId": sessionID, "update": update}
+	if promptID != "" {
+		params["_meta"] = map[string]any{"promptId": promptID}
+	}
+	return map[string]any{"method": method, "params": params}
 }
 
 func (s *grokStub) scopeValues(scope string) map[string]any {
