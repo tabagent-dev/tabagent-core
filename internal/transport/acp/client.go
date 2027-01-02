@@ -3,10 +3,12 @@
 package acp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -22,20 +24,22 @@ const (
 )
 
 const (
-	MethodInitialize        = "initialize"
-	MethodSessionNew        = "session/new"
-	MethodSessionLoad       = "session/load"
-	MethodSessionList       = "session/list"
-	MethodSessionPrompt     = "session/prompt"
-	MethodSessionCancel     = "session/cancel"
-	MethodSessionSetConfig  = "session/set_config_option"
-	MethodSessionSetMode    = "session/set_mode"
-	MethodSessionSetModel   = "session/set_model"
-	MethodSessionUpdate     = "session/update"
-	MethodRequestPermission = "session/request_permission"
-	MethodSkillsList        = "_x.ai/skills/list"
-	MethodConfigUpdate      = "_x.ai/config/update"
-	MethodSessionUpdates    = "_x.ai/session/updates"
+	MethodInitialize          = "initialize"
+	MethodSessionNew          = "session/new"
+	MethodSessionLoad         = "session/load"
+	MethodSessionList         = "session/list"
+	MethodSessionPrompt       = "session/prompt"
+	MethodSessionCancel       = "session/cancel"
+	MethodSessionSetConfig    = "session/set_config_option"
+	MethodSessionSetMode      = "session/set_mode"
+	MethodSessionSetModel     = "session/set_model"
+	MethodSessionUpdate       = "session/update"
+	MethodSessionUpdateExt    = "_x.ai/session/update"
+	MethodSessionUpdatesChunk = "_x.ai/session/updates/chunk"
+	MethodRequestPermission   = "session/request_permission"
+	MethodSkillsList          = "_x.ai/skills/list"
+	MethodConfigUpdate        = "_x.ai/config/update"
+	MethodSessionUpdates      = "_x.ai/session/updates"
 )
 
 // Error codes used by the ACP layer.
@@ -279,6 +283,10 @@ type Update struct {
 	ToolName   string
 	Status     string
 	Plan       []PlanEntry
+	// ToolIndex is the optional zero-based tool slot from a delta chunk.
+	// HasToolIndex distinguishes a real zero from an omitted index.
+	ToolIndex    int
+	HasToolIndex bool
 	// Synthetic reports runtime-marked synthetic user chunks. It lets drivers
 	// filter runtime-injected reminders during cold session replay.
 	Synthetic bool
@@ -400,6 +408,7 @@ type Client struct {
 	updateHandler      func(Update)
 	permissionHandler  func(PermissionRequest)
 	pendingPermissions map[string]*pendingPermission
+	historySink        *historyChunkSink
 }
 
 // NewClient creates an ACP client and wires its inbound handlers.
@@ -460,6 +469,10 @@ func (c *Client) ClearAllPendingPermissions() {
 }
 
 func (c *Client) handleNotification(method string, params json.RawMessage) {
+	if method == MethodSessionUpdatesChunk {
+		c.acceptHistoryChunk(params)
+		return
+	}
 	if method != MethodSessionUpdate {
 		return
 	}
@@ -479,42 +492,50 @@ func (c *Client) handleNotification(method string, params json.RawMessage) {
 	}
 }
 
-func parseUpdate(sessionID string, raw json.RawMessage) Update {
-	var payload struct {
-		SessionUpdate string          `json:"sessionUpdate"`
-		Content       json.RawMessage `json:"content"`
-		Text          string          `json:"text"`
-		Delta         string          `json:"delta"`
-		ToolCallID    string          `json:"toolCallId"`
-		Title         string          `json:"title"`
-		Name          string          `json:"name"`
-		Kind          string          `json:"kind"`
-		Status        string          `json:"status"`
-		Entries       []PlanEntry     `json:"entries"`
-		Synthetic     bool            `json:"synthetic"`
-		Meta          struct {
+type sessionUpdatePayload struct {
+	SessionUpdate       string          `json:"sessionUpdate"`
+	Content             json.RawMessage `json:"content"`
+	Text                string          `json:"text"`
+	Delta               string          `json:"delta"`
+	ArgumentsDelta      string          `json:"argumentsDelta"`
+	ArgumentsDeltaSnake string          `json:"arguments_delta"`
+	ToolCallID          string          `json:"toolCallId"`
+	ToolCallIDSnake     string          `json:"tool_call_id"`
+	ToolIndex           json.RawMessage `json:"toolIndex"`
+	ToolIndexSnake      json.RawMessage `json:"tool_index"`
+	Title               string          `json:"title"`
+	Name                string          `json:"name"`
+	Kind                string          `json:"kind"`
+	Status              string          `json:"status"`
+	Entries             []PlanEntry     `json:"entries"`
+	Synthetic           bool            `json:"synthetic"`
+	Meta                struct {
+		Synthetic bool `json:"synthetic"`
+		OpenCode  struct {
 			Synthetic bool `json:"synthetic"`
-			OpenCode  struct {
-				Synthetic bool `json:"synthetic"`
-			} `json:"opencode"`
-		} `json:"_meta"`
-	}
+		} `json:"opencode"`
+	} `json:"_meta"`
+}
+
+func parseUpdate(sessionID string, raw json.RawMessage) Update {
+	var payload sessionUpdatePayload
 	_ = json.Unmarshal(raw, &payload)
+	toolIndex, hasToolIndex := resolveToolIndex(payload.ToolIndex, payload.ToolIndexSnake)
 	update := Update{
-		SessionID:  sessionID,
-		Kind:       payload.SessionUpdate,
-		Text:       firstNonEmpty(payload.Delta, payload.Text),
-		ToolCallID: payload.ToolCallID,
-		ToolName:   firstNonEmpty(payload.Name, payload.Title),
-		Status:     payload.Status,
-		Plan:       payload.Entries,
-		Synthetic:  payload.Synthetic || payload.Meta.Synthetic || payload.Meta.OpenCode.Synthetic,
-		Raw:        append(json.RawMessage(nil), raw...),
+		SessionID:    sessionID,
+		Kind:         payload.SessionUpdate,
+		Text:         payload.fallbackText(),
+		ToolCallID:   firstNonEmpty(payload.ToolCallID, payload.ToolCallIDSnake),
+		ToolName:     firstNonEmpty(payload.Name, payload.Title),
+		Status:       payload.Status,
+		Plan:         payload.Entries,
+		ToolIndex:    toolIndex,
+		HasToolIndex: hasToolIndex,
+		Synthetic:    payload.synthetic(),
+		Raw:          append(json.RawMessage(nil), raw...),
 	}
-	if len(payload.Content) > 0 {
-		if text := extractContentBlockText(payload.Content); text != "" {
-			update.Text = text
-		}
+	if text := extractContentBlockText(payload.Content); text != "" {
+		update.Text = text
 	}
 	if update.ToolName == "" && payload.Kind != "" {
 		update.ToolName = payload.Kind
@@ -522,35 +543,45 @@ func parseUpdate(sessionID string, raw json.RawMessage) Update {
 	return update
 }
 
-// extractContentBlockText decodes content blocks encoded either as one JSON
-// object or as an array of structured content blocks.
-func extractContentBlockText(raw json.RawMessage) string {
-	trimmed := strings.TrimSpace(string(raw))
-	if trimmed == "" || trimmed == "null" {
-		return ""
+func (p sessionUpdatePayload) fallbackText() string {
+	return firstNonEmpty(p.Delta, p.Text, p.ArgumentsDeltaSnake, p.ArgumentsDelta)
+}
+
+func (p sessionUpdatePayload) synthetic() bool {
+	return p.Synthetic || p.Meta.Synthetic || p.Meta.OpenCode.Synthetic
+}
+
+// resolveToolIndex accepts a non-negative integer from the camelCase field,
+// then the snake_case field. Floats, negatives, and other JSON types are ignored.
+func resolveToolIndex(camel, snake json.RawMessage) (int, bool) {
+	if index, ok := nonNegativeInt(camel); ok {
+		return index, true
 	}
-	type block struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+	return nonNegativeInt(snake)
+}
+
+const maxIntValue = int(^uint(0) >> 1)
+
+func nonNegativeInt(raw json.RawMessage) (int, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0, false
 	}
-	if strings.HasPrefix(trimmed, "[") {
-		var blocks []block
-		if err := json.Unmarshal(raw, &blocks); err != nil {
-			return ""
-		}
-		var builder strings.Builder
-		for _, item := range blocks {
-			if item.Text != "" {
-				builder.WriteString(item.Text)
-			}
-		}
-		return builder.String()
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	var number json.Number
+	if err := decoder.Decode(&number); err != nil {
+		return 0, false
 	}
-	var single block
-	if err := json.Unmarshal(raw, &single); err != nil {
-		return ""
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return 0, false
 	}
-	return single.Text
+	value, err := number.Int64()
+	if err != nil || value < 0 || value > int64(maxIntValue) {
+		return 0, false
+	}
+	return int(value), true
 }
 
 func firstNonEmpty(values ...string) string {

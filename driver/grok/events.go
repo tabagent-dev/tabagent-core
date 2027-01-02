@@ -14,18 +14,23 @@ import (
 	"github.com/tabagent-dev/tabagent-core/internal/transport/jsonrpc"
 )
 
+// maxToolIndexBindings caps the tool_index to tool-call identity map for one
+// turn. Entries past the cap stay unresolved instead of growing without a bound.
+const maxToolIndexBindings = 256
+
 type turn struct {
 	driver    *Driver
 	id        string
 	sessionID string
 	queue     *driverutil.EventQueue
 
-	gate     sync.Mutex
-	mu       sync.Mutex
-	seq      int64
-	text     strings.Builder
-	terminal bool
-	closed   bool
+	gate         sync.Mutex
+	mu           sync.Mutex
+	seq          int64
+	text         strings.Builder
+	terminal     bool
+	closed       bool
+	toolIndexIDs map[int]string
 }
 
 func newTurn(driver *Driver, turnID, sessionID string) *turn {
@@ -221,14 +226,41 @@ func (d *Driver) handleUpdateForTurn(target *turn, update acp.Update) {
 	case "agent_thought_chunk":
 		target.emitReasoning(update.Text)
 	case "tool_call":
+		target.bindToolCall(&update)
 		d.emitToolStarted(target, update)
 	case "tool_call_delta_chunk":
+		target.bindToolCall(&update)
 		d.emitToolProgressOrCompleted(target, update, core.EventToolProgress)
 	case "tool_call_update":
+		target.bindToolCall(&update)
 		d.emitToolUpdate(target, update)
 	case "plan":
 		d.emitPlanUpdate(target, update)
 	}
+}
+
+// bindToolCall records or resolves a tool_index binding. The caller must hold
+// target.gate, which already serializes update handling for the turn.
+func (t *turn) bindToolCall(update *acp.Update) {
+	if update.HasToolIndex && update.ToolCallID != "" {
+		t.rememberToolIndex(update.ToolIndex, update.ToolCallID)
+		return
+	}
+	if update.ToolCallID == "" && update.HasToolIndex {
+		if id, ok := t.toolIndexIDs[update.ToolIndex]; ok {
+			update.ToolCallID = id
+		}
+	}
+}
+
+func (t *turn) rememberToolIndex(index int, id string) {
+	if t.toolIndexIDs == nil {
+		t.toolIndexIDs = make(map[int]string)
+	}
+	if _, exists := t.toolIndexIDs[index]; !exists && len(t.toolIndexIDs) >= maxToolIndexBindings {
+		return
+	}
+	t.toolIndexIDs[index] = id
 }
 
 func toolName(update acp.Update) string {

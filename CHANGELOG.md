@@ -25,6 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `driver/codex` extends authentication-required classification to cover HTTP 401, `token_revoked`, `invalid_token`, and `auth required` rejections while preserving precedence and underlying `%w` cause chains.
 - `driver/grok` aligns authentication-required classification and preserves underlying `*jsonrpc.RPCError` cause chains across lifecycle and port calls.
 - `driver/claude` immediately closes stdin and cleans up the bridge subprocess on startup or bind failure while preserving the underlying error chain.
+- Shared ACP update decoding now accepts snake_case `tool_call_id`, `arguments_delta`, and optional non-negative `tool_index` fields, and `driver/grok` maintains a bounded per-turn `tool_index` binding map so tool delta chunks omitting an explicit call ID retain their identity.
+- Shared ACP content decoding now renders structured `type="diff"` content blocks (single-object and array payloads, camelCase or snake_case diff fields) into readable plain-text tool output while safely skipping malformed or oversized blocks without dropping sibling content.
+- `driver/grok` `ReadHistory` now resolves and passes the required session working directory (`cwd`) to `_x.ai/session/updates`, collects streamed `_x.ai/session/updates/chunk` notifications into structured history turns, and preserves compatibility with direct `turns` responses and `session/load` fallback.
 
 ## [0.3.0] - 2026-12-29
 
